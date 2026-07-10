@@ -1,0 +1,79 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 214 45% 98%;
+    --foreground: 218 42% 12%;
+    --card: 0 0% 100%;
+    --card-foreground: 218 42% 12%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 218 42% 12%;
+    --primary: 224 72% 46%;
+    --primary-foreground: 214 45% 98%;
+    --secondary: 218 30% 93%;
+    --secondary-foreground: 218 35% 22%;
+    --muted: 216 30% 94%;
+    --muted-foreground: 218 14% 42%;
+    --accent: 222 84% 95%;
+    --accent-foreground: 224 72% 38%;
+    --destructive: 0 68% 46%;
+    --destructive-foreground: 0 0% 98%;
+    --success: 160 84% 30%;
+    --success-foreground: 0 0% 98%;
+    --warning: 32 95% 44%;
+    --warning-foreground: 0 0% 100%;
+    --border: 218 24% 88%;
+    --input: 218 24% 82%;
+    --ring: 224 72% 46%;
+    --radius: 0.625rem;
+  }
+
+  * {
+    @apply border-border;
+  }
+  html {
+    scroll-behavior: smooth;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings:
+      'cv02' 1,
+      'cv03' 1,
+      'cv11' 1;
+  }
+  h1,
+  h2,
+  h3 {
+    @apply font-display tracking-tight;
+  }
+  .tnum {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@layer utilities {
+  .scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--border)) transparent;
+  }
+  .scrollbar-thin::-webkit-scrollbar {
+    height: 8px;
+    width: 8px;
+  }
+  .scrollbar-thin::-webkit-scrollbar-thumb {
+    background: hsl(var(--border));
+    border-radius: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,50 @@
+import { z } from 'zod'
+
+/**
+ * Typed, validated environment. Fails fast on boot with a clear message
+ * rather than surfacing as a confusing runtime error later. (PRD §21 secrets)
+ */
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
+  APP_URL: z.string().url().default('http://localhost:3000'),
+  SESSION_SECRET: z.string().min(16, 'SESSION_SECRET must be at least 16 chars'),
+  /** base64-encoded 32-byte key for AES-256-GCM field encryption */
+  APP_ENCRYPTION_KEY: z.string().min(16),
+
+  SMS_DRIVER: z.enum(['console', 'msg91']).default('console'),
+  MSG91_AUTH_KEY: z.string().optional(),
+  MSG91_TEMPLATE_ID: z.string().optional(),
+  MSG91_SENDER_ID: z.string().optional(),
+
+  EMAIL_DRIVER: z.enum(['console', 'resend']).default('console'),
+  RESEND_API_KEY: z.string().optional(),
+  EMAIL_FROM: z.string().default('BridgeHire <notifications@bridgehire.in>'),
+
+  STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
+  LOCAL_STORAGE_DIR: z.string().default('.data/uploads'),
+  S3_ENDPOINT: z.string().optional(),
+  S3_REGION: z.string().default('ap-south-1'),
+  S3_BUCKET: z.string().optional(),
+  S3_ACCESS_KEY_ID: z.string().optional(),
+  S3_SECRET_ACCESS_KEY: z.string().optional(),
+
+  /** Optional LLM-assisted resume parsing (PRD §17 allows rule-based or lightweight LLM). */
+  ANTHROPIC_API_KEY: z.string().optional(),
+
+  /** Dev/demo convenience: accept DEV_OTP_CODE for any phone when console SMS driver is used. */
+  ALLOW_DEV_OTP: z
+    .string()
+    .optional()
+    .transform((v) => v === 'true'),
+  DEV_OTP_CODE: z.string().regex(/^\d{6}$/).default('000000'),
+})
+
+const parsed = envSchema.safeParse(process.env)
+if (!parsed.success) {
+  const issues = parsed.error.issues.map((i) => `  - ${i.path.join('.')}: ${i.message}`).join('\n')
+  throw new Error(`Invalid environment configuration:\n${issues}`)
+}
+
+export const env = parsed.data
+export const isProd = env.NODE_ENV === 'production'

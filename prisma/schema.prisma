@@ -1,0 +1,497 @@
+// BridgeHire — Prisma schema (PostgreSQL)
+// Implements PRD §13 (Database Design) with the following documented engineering decisions:
+//  - Stage history is a normalized, immutable table (ApplicationEvent) rather than jsonb —
+//    explicitly permitted by PRD §18 ("stage_history jsonb or normalized log table") and
+//    much better for time-in-stage / funnel analytics (§19).
+//  - Consultancy team membership is a first-class table (OrgMembership) so the
+//    Recruiter vs Owner permission matrix (§8) is enforceable. One org per user in MVP.
+//  - Sessions are database-backed opaque tokens (revocable, auditable) per §15
+//    ("Session management with database").
+//  - KYC identifiers (GST/PAN/license) are encrypted at the application layer
+//    (AES-256-GCM, see src/server/crypto.ts) per §13 "encrypted or hashed where possible".
+//  - Soft deletes via deletedAt on User; DPDP erasure anonymizes PII (see privacy service).
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["driverAdapters"]
+  engineType      = "client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────── Enums ───────────────────────────
+
+enum Role {
+  SEEKER
+  CONSULTANCY
+  ADMIN
+}
+
+enum OrgRole {
+  OWNER
+  RECRUITER
+}
+
+enum VerificationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+  SUSPENDED
+}
+
+enum SubscriptionTier {
+  FREE
+  GROWTH
+  ENTERPRISE
+}
+
+enum JobStatus {
+  DRAFT
+  OPEN
+  PAUSED
+  CLOSED
+  FILLED
+}
+
+enum JobType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  CONTRACT_TO_HIRE
+  INTERNSHIP
+}
+
+enum ApplicationStatus {
+  NEW
+  SCREENING
+  SHORTLISTED
+  INTERVIEW_SCHEDULED
+  INTERVIEWED
+  OFFER_EXTENDED
+  OFFER_ACCEPTED
+  JOINED
+  REJECTED
+  WITHDRAWN
+}
+
+enum RejectionReason {
+  OVERQUALIFIED
+  UNDERQUALIFIED
+  SALARY_MISMATCH
+  LOCATION_MISMATCH
+  NO_RESPONSE
+  BETTER_OFFER
+  POSITION_FILLED
+  NOT_A_FIT
+  OTHER
+}
+
+enum NotificationType {
+  APPLICATION_CONFIRMED
+  NEW_APPLICATION
+  STATUS_CHANGED
+  CANDIDATE_WITHDRAWN
+  JOB_CLOSED
+  JOB_EXPIRING
+  VERIFICATION_APPROVED
+  VERIFICATION_REJECTED
+  TEAM_INVITE
+  SYSTEM
+}
+
+enum KycDocType {
+  GST_CERTIFICATE
+  PAN_CARD
+  BUSINESS_LICENSE
+  ADDRESS_PROOF
+  OTHER
+}
+
+enum OtpPurpose {
+  LOGIN
+}
+
+enum EmailTokenType {
+  VERIFY_EMAIL
+  RESET_PASSWORD
+}
+
+enum ConsentType {
+  TERMS_PRIVACY
+  PROCESSING_MATCHING
+  NOTIFICATIONS_EMAIL
+  POOL_VISIBILITY
+}
+
+enum FlagStatus {
+  OPEN
+  RESOLVED
+  DISMISSED
+}
+
+// ─────────────────────────── Core identity ───────────────────────────
+
+model User {
+  id              String    @id @default(uuid()) @db.Uuid
+  phone           String?   @unique // E.164
+  email           String?   @unique
+  passwordHash    String?
+  role            Role
+  fullName        String?
+  isPhoneVerified Boolean   @default(false)
+  isEmailVerified Boolean   @default(false)
+  isSuspended     Boolean   @default(false)
+  lastLoginAt     DateTime?
+  // Per-type notification channel prefs: { [NotificationType]: { inApp: bool, email: bool } }
+  notificationPrefs Json    @default("{}")
+  deletedAt       DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  seekerProfile   SeekerProfile?
+  membership      OrgMembership?
+  ownedOrgs       ConsultancyOrg[]   @relation("OrgOwner")
+  sessions        Session[]
+  notifications   Notification[]
+  consents        ConsentRecord[]
+  emailTokens     EmailToken[]
+  auditLogs       AuditLog[]         @relation("AuditActor")
+  postedJobs      Job[]              @relation("JobPoster")
+  applicationEvents ApplicationEvent[] @relation("EventActor")
+  applicationNotes  ApplicationNote[]  @relation("NoteAuthor")
+  sentInvites     OrgInvite[]        @relation("InviteSender")
+  uploadedKyc     KycDocument[]      @relation("KycUploader")
+  jobFlags        JobFlag[]          @relation("FlagReporter")
+
+  @@index([role])
+  @@map("users")
+}
+
+model Session {
+  id         String   @id @default(uuid()) @db.Uuid
+  tokenHash  String   @unique
+  userId     String   @db.Uuid
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt  DateTime
+  lastUsedAt DateTime @default(now())
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model OtpCode {
+  id         String     @id @default(uuid()) @db.Uuid
+  phone      String
+  codeHash   String
+  purpose    OtpPurpose @default(LOGIN)
+  attempts   Int        @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  ip         String?
+  createdAt  DateTime   @default(now())
+
+  @@index([phone, createdAt])
+  @@map("otp_codes")
+}
+
+model EmailToken {
+  id         String         @id @default(uuid()) @db.Uuid
+  userId     String         @db.Uuid
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash  String         @unique
+  type       EmailTokenType
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime       @default(now())
+
+  @@index([userId, type])
+  @@map("email_tokens")
+}
+
+model ConsentRecord {
+  id        String      @id @default(uuid()) @db.Uuid
+  userId    String      @db.Uuid
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      ConsentType
+  granted   Boolean
+  version   String // policy version string, e.g. "2026-07-v1"
+  ip        String?
+  createdAt DateTime    @default(now())
+
+  @@index([userId, type])
+  @@map("consent_records")
+}
+
+// ─────────────────────────── Seeker ───────────────────────────
+
+model SeekerProfile {
+  id                 String    @id @default(uuid()) @db.Uuid
+  userId             String    @unique @db.Uuid
+  user               User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fullName           String
+  headline           String?
+  summary            String?
+  skills             String[]  @default([])
+  experienceYears    Int       @default(0)
+  currentLocation    String?
+  preferredLocations String[]  @default([])
+  // CTC stored as annual INR (rupees). UI renders in lakhs.
+  expectedCtcMin     Int?
+  expectedCtcMax     Int?
+  currentCtc         Int?
+  noticePeriodDays   Int?
+  resumeFileKey      String?
+  resumeFileName     String?
+  resumeMimeType     String?
+  resumeUploadedAt   DateTime?
+  parsedData         Json?
+  parseStatus        String? // pending | parsed | partial | failed
+  completenessScore  Int       @default(0)
+  poolOptIn          Boolean   @default(false) // DPDP: explicit opt-in for talent-pool visibility
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  applications Application[]
+
+  @@index([poolOptIn])
+  @@index([experienceYears])
+  @@map("seeker_profiles")
+}
+
+// ─────────────────────────── Consultancy ───────────────────────────
+
+model ConsultancyOrg {
+  id                 String             @id @default(uuid()) @db.Uuid
+  ownerUserId        String             @db.Uuid
+  owner              User               @relation("OrgOwner", fields: [ownerUserId], references: [id])
+  name               String
+  slug               String             @unique
+  description        String?
+  website            String?
+  logoKey            String?
+  // Encrypted at rest (AES-256-GCM, app-level). Never returned raw except to admins & org owner.
+  gstNumberEnc       String?
+  panNumberEnc       String?
+  licenseNumberEnc   String?
+  addressLine        String?
+  city               String?
+  state              String?
+  pincode            String?
+  verificationStatus VerificationStatus @default(PENDING)
+  verifiedAt         DateTime?
+  verificationNotes  String?
+  subscriptionTier   SubscriptionTier   @default(FREE)
+  settings           Json               @default("{}")
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  memberships  OrgMembership[]
+  invites      OrgInvite[]
+  kycDocuments KycDocument[]
+  jobs         Job[]
+
+  @@index([verificationStatus])
+  @@map("consultancy_organizations")
+}
+
+model OrgMembership {
+  id        String   @id @default(uuid()) @db.Uuid
+  orgId     String   @db.Uuid
+  org       ConsultancyOrg @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  userId    String   @unique @db.Uuid // MVP: a consultancy user belongs to exactly one org
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orgRole   OrgRole  @default(RECRUITER)
+  createdAt DateTime @default(now())
+
+  @@unique([orgId, userId])
+  @@map("org_memberships")
+}
+
+model OrgInvite {
+  id            String    @id @default(uuid()) @db.Uuid
+  orgId         String    @db.Uuid
+  org           ConsultancyOrg @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  email         String
+  orgRole       OrgRole   @default(RECRUITER)
+  tokenHash     String    @unique
+  invitedById   String    @db.Uuid
+  invitedBy     User      @relation("InviteSender", fields: [invitedById], references: [id])
+  expiresAt     DateTime
+  acceptedAt    DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([orgId])
+  @@map("org_invites")
+}
+
+model KycDocument {
+  id           String     @id @default(uuid()) @db.Uuid
+  orgId        String     @db.Uuid
+  org          ConsultancyOrg @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  type         KycDocType
+  fileKey      String
+  fileName     String
+  mimeType     String
+  uploadedById String     @db.Uuid
+  uploadedBy   User       @relation("KycUploader", fields: [uploadedById], references: [id])
+  createdAt    DateTime   @default(now())
+
+  @@index([orgId])
+  @@map("kyc_documents")
+}
+
+// ─────────────────────────── Jobs & applications ───────────────────────────
+
+model Job {
+  id               String    @id @default(uuid()) @db.Uuid
+  orgId            String    @db.Uuid
+  org              ConsultancyOrg @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  postedByUserId   String    @db.Uuid
+  postedBy         User      @relation("JobPoster", fields: [postedByUserId], references: [id])
+  title            String
+  description      String
+  mustSkills       String[]  @default([])
+  goodSkills       String[]  @default([])
+  minExpYears      Int       @default(0)
+  maxExpYears      Int?
+  education        String?
+  jobType          JobType   @default(FULL_TIME)
+  locations        String[]  @default([])
+  salaryDisclosed  Boolean   @default(false)
+  salaryMin        Int? // annual INR
+  salaryMax        Int?
+  clientContext    String? // internal only — never exposed publicly
+  status           JobStatus @default(DRAFT)
+  postedAt         DateTime?
+  expiresAt        DateTime?
+  closedAt         DateTime?
+  applicationCount Int       @default(0)
+  viewsCount       Int       @default(0)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  applications Application[]
+  flags        JobFlag[]
+
+  @@index([status, postedAt(sort: Desc)])
+  @@index([orgId, status])
+  @@map("jobs")
+}
+
+model Application {
+  id                 String            @id @default(uuid()) @db.Uuid
+  jobId              String            @db.Uuid
+  job                Job               @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  seekerId           String            @db.Uuid
+  seeker             SeekerProfile     @relation(fields: [seekerId], references: [id], onDelete: Cascade)
+  status             ApplicationStatus @default(NEW)
+  appliedAt          DateTime          @default(now())
+  lastStatusChangeAt DateTime          @default(now())
+  matchScore         Int               @default(0) // 0–100 skills/exp overlap (PRD FR-09 basic)
+  seekerNote         String? // optional cover note
+  expectedCtc        Int? // confirmed at apply time
+  tags               String[]          @default([])
+  rejectionReason    RejectionReason?
+  rejectionNote      String?
+  withdrawnReason    String?
+  version            Int               @default(1) // optimistic concurrency for concurrent stage moves (PRD §23)
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  events ApplicationEvent[]
+  notes  ApplicationNote[]
+
+  @@unique([jobId, seekerId]) // duplicate-apply prevention at the database level
+  @@index([seekerId, appliedAt(sort: Desc)])
+  @@index([jobId, status])
+  @@index([status, lastStatusChangeAt])
+  @@map("applications")
+}
+
+// Immutable stage-transition history — powers timelines, audit and funnel/velocity analytics.
+model ApplicationEvent {
+  id            String             @id @default(uuid()) @db.Uuid
+  applicationId String             @db.Uuid
+  application   Application        @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  fromStatus    ApplicationStatus?
+  toStatus      ApplicationStatus
+  note          String?
+  actorUserId   String?            @db.Uuid // null = system
+  actor         User?              @relation("EventActor", fields: [actorUserId], references: [id])
+  createdAt     DateTime           @default(now())
+
+  @@index([applicationId, createdAt])
+  @@map("application_events")
+}
+
+model ApplicationNote {
+  id            String      @id @default(uuid()) @db.Uuid
+  applicationId String      @db.Uuid
+  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  authorUserId  String      @db.Uuid
+  author        User        @relation("NoteAuthor", fields: [authorUserId], references: [id])
+  body          String
+  createdAt     DateTime    @default(now())
+
+  @@index([applicationId, createdAt])
+  @@map("application_notes")
+}
+
+model JobFlag {
+  id             String     @id @default(uuid()) @db.Uuid
+  jobId          String     @db.Uuid
+  job            Job        @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  reporterUserId String?    @db.Uuid
+  reporter       User?      @relation("FlagReporter", fields: [reporterUserId], references: [id])
+  reason         String
+  note           String?
+  status         FlagStatus @default(OPEN)
+  resolvedAt     DateTime?
+  createdAt      DateTime   @default(now())
+
+  @@index([status])
+  @@map("job_flags")
+}
+
+// ─────────────────────────── Notifications & audit ───────────────────────────
+
+model Notification {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @db.Uuid
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      NotificationType
+  title     String
+  body      String
+  linkUrl   String?
+  isRead    Boolean          @default(false)
+  metadata  Json?
+  createdAt DateTime         @default(now())
+
+  @@index([userId, isRead])
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  actorUserId String?  @db.Uuid
+  actor       User?    @relation("AuditActor", fields: [actorUserId], references: [id])
+  action      String // e.g. "application.status_changed"
+  entityType  String
+  entityId    String?
+  oldValue    Json?
+  newValue    Json?
+  ip          String?
+  createdAt   DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([actorUserId])
+  @@index([createdAt(sort: Desc)])
+  @@map("audit_logs")
+}
