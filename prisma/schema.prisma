@@ -12,9 +12,7 @@
 //  - Soft deletes via deletedAt on User; DPDP erasure anonymizes PII (see privacy service).
 
 generator client {
-  provider        = "prisma-client-js"
-  previewFeatures = ["driverAdapters"]
-  engineType      = "client"
+  provider = "prisma-client-js"
 }
 
 datasource db {
