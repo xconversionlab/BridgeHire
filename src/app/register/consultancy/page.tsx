@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { toast } from 'sonner'
-import { Phone, ArrowRight, Loader2, User, Building2 } from 'lucide-react'
+import { Mail, ArrowRight, Loader2, User, Building2 } from 'lucide-react'
 import { AuthLayout } from '@/components/layout/auth-layout'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -22,7 +22,7 @@ export default function ConsultancyRegisterPage() {
   const [devCode, setDevCode] = useState<string | null>(null)
 
   const [fullName, setFullName] = useState('')
-  const [phone, setPhone] = useState('')
+  const [email, setEmail] = useState('')
   const [code, setCode] = useState('')
   const [consents, setConsents] = useState<ConsentState>({ termsPrivacy: false, processingMatching: false, notificationsEmail: true })
 
@@ -36,7 +36,7 @@ export default function ConsultancyRegisterPage() {
     }
     setLoading(true)
     try {
-      const res = await api.post<{ devCode?: string }>('/api/auth/otp/request', { phone })
+      const res = await api.post<{ devCode?: string }>('/api/auth/otp/request', { email })
       setPhase('code')
       if (res.devCode) { setDevCode(res.devCode); setCode(res.devCode) }
       toast.success('Code sent')
@@ -49,7 +49,7 @@ export default function ConsultancyRegisterPage() {
     e.preventDefault()
     setLoading(true)
     try {
-      await api.post('/api/auth/otp/verify', { phone, code, role: 'CONSULTANCY', fullName, consents })
+      await api.post('/api/auth/otp/verify', { email, code, role: 'CONSULTANCY', fullName, consents })
       setPhase('org')
       toast.success('Account created — now tell us about your consultancy.')
     } catch (err) {
@@ -85,10 +85,10 @@ export default function ConsultancyRegisterPage() {
             </div>
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="phone">Mobile number</Label>
+            <Label htmlFor="email">Email address</Label>
             <div className="relative">
-              <Phone className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input id="phone" inputMode="tel" placeholder="98765 43210" className="pl-9" value={phone} onChange={(e) => setPhone(e.target.value)} required />
+              <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input id="email" type="email" autoComplete="email" placeholder="you@example.com" className="pl-9" value={email} onChange={(e) => setEmail(e.target.value)} required />
             </div>
           </div>
           <ConsentFields value={consents} onChange={setConsents} />
@@ -101,8 +101,8 @@ export default function ConsultancyRegisterPage() {
       {phase === 'code' && (
         <form onSubmit={verify} className="space-y-4">
           <div className="space-y-1.5">
-            <Label htmlFor="code">Verify your number</Label>
-            <Input id="code" inputMode="numeric" maxLength={6} placeholder="000000" className="text-center text-lg tracking-[0.4em]" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} required autoFocus />
+            <Label htmlFor="code">Verify your email</Label>
+            <Input id="code" inputMode="numeric" maxLength={6} autoComplete="one-time-code" placeholder="000000" className="text-center text-lg tracking-[0.4em]" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} required autoFocus />
             {devCode && <p className="text-xs text-amber-600">Dev mode: code is <span className="font-mono font-semibold">{devCode}</span></p>}
             <button type="button" onClick={() => setPhase('account')} className="text-xs text-primary hover:underline">Back</button>
           </div>

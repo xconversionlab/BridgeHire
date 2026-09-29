@@ -4,7 +4,7 @@ import { useState, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { toast } from 'sonner'
-import { Phone, ArrowRight, Loader2, User } from 'lucide-react'
+import { Mail, ArrowRight, Loader2, User } from 'lucide-react'
 import { AuthLayout } from '@/components/layout/auth-layout'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -17,7 +17,7 @@ function SeekerRegisterInner() {
   const params = useSearchParams()
   const [phase, setPhase] = useState<'form' | 'code'>('form')
   const [fullName, setFullName] = useState('')
-  const [phone, setPhone] = useState(params.get('phone') ?? '')
+  const [email, setEmail] = useState(params.get('email') ?? '')
   const [code, setCode] = useState('')
   const [loading, setLoading] = useState(false)
   const [devCode, setDevCode] = useState<string | null>(null)
@@ -31,10 +31,10 @@ function SeekerRegisterInner() {
     }
     setLoading(true)
     try {
-      const res = await api.post<{ devCode?: string }>('/api/auth/otp/request', { phone })
+      const res = await api.post<{ devCode?: string }>('/api/auth/otp/request', { email })
       setPhase('code')
       if (res.devCode) { setDevCode(res.devCode); setCode(res.devCode) }
-      toast.success('Code sent', { description: `Enter the code we sent to ${phone}.` })
+      toast.success('Code sent', { description: `Enter the code we sent to ${email}.` })
     } catch (err) {
       toast.error(err instanceof ApiClientError ? err.message : 'Could not send code')
     } finally {
@@ -46,7 +46,7 @@ function SeekerRegisterInner() {
     e.preventDefault()
     setLoading(true)
     try {
-      await api.post('/api/auth/otp/verify', { phone, code, role: 'SEEKER', fullName, consents })
+      await api.post('/api/auth/otp/verify', { email, code, role: 'SEEKER', fullName, consents })
       toast.success('Welcome to BridgeHire!')
       router.push('/seeker/onboarding')
       router.refresh()
@@ -69,10 +69,10 @@ function SeekerRegisterInner() {
             </div>
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="phone">Mobile number</Label>
+            <Label htmlFor="email">Email address</Label>
             <div className="relative">
-              <Phone className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input id="phone" inputMode="tel" placeholder="98765 43210" className="pl-9" value={phone} onChange={(e) => setPhone(e.target.value)} required />
+              <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input id="email" type="email" autoComplete="email" placeholder="you@example.com" className="pl-9" value={email} onChange={(e) => setEmail(e.target.value)} required />
             </div>
           </div>
           <ConsentFields value={consents} onChange={setConsents} />
@@ -83,8 +83,8 @@ function SeekerRegisterInner() {
       ) : (
         <form onSubmit={verify} className="space-y-4">
           <div className="space-y-1.5">
-            <Label htmlFor="code">Verify your number</Label>
-            <Input id="code" inputMode="numeric" maxLength={6} placeholder="000000" className="text-center text-lg tracking-[0.4em]" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} required autoFocus />
+            <Label htmlFor="code">Verify your email</Label>
+            <Input id="code" inputMode="numeric" maxLength={6} autoComplete="one-time-code" placeholder="000000" className="text-center text-lg tracking-[0.4em]" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} required autoFocus />
             {devCode && <p className="text-xs text-amber-600">Dev mode: code is <span className="font-mono font-semibold">{devCode}</span></p>}
             <button type="button" onClick={() => setPhase('form')} className="text-xs text-primary hover:underline">Back</button>
           </div>

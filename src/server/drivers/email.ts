@@ -5,7 +5,7 @@ import { logger } from '../logger'
  * Transactional email (PRD FR-16, §16). Drivers:
  *  - console: logs subject + text body (development / demo)
  *  - resend: production sends via Resend API
- * Emails are best-effort: failures are logged, never surfaced to the user flow.
+ * General notification email is best-effort. OTP delivery uses sendEmailStrict so auth never reports success when delivery fails.
  */
 
 export interface EmailMessage {
@@ -43,6 +43,38 @@ function renderHtml(msg: EmailMessage): string {
     <p style="color:#98A4B5;font-size:11px;margin-top:16px">© ${new Date().getFullYear()} BridgeHire · Verified consultancies, transparent journeys</p>
   </td></tr></table>
 </body></html>`
+}
+
+export async function sendEmailStrict(msg: EmailMessage): Promise<void> {
+  if (env.EMAIL_DRIVER === 'resend') {
+    if (!env.RESEND_API_KEY) throw new Error('EMAIL_DRIVER=resend but RESEND_API_KEY is missing')
+    const { Resend } = await import('resend')
+    const resend = new Resend(env.RESEND_API_KEY)
+    const { error } = await resend.emails.send({
+      from: env.EMAIL_FROM,
+      to: msg.to,
+      subject: msg.subject,
+      html: renderHtml(msg),
+      text: [msg.heading, '', ...msg.bodyLines, msg.cta ? `${msg.cta.label}: ${msg.cta.url}` : ''].join('\n'),
+    })
+    if (error) throw new Error(error.message || 'Resend rejected the email')
+    return
+  }
+  logger.info(`[EMAIL → ${msg.to}] ${msg.subject} — ${msg.bodyLines[0] ?? ''}${msg.cta ? ` (${msg.cta.url})` : ''}`)
+}
+
+export async function sendOtpEmail(email: string, code: string): Promise<void> {
+  await sendEmailStrict({
+    to: email,
+    subject: 'Your BridgeHire verification code',
+    heading: 'Verify your BridgeHire sign-in',
+    bodyLines: [
+      'Use the following one-time code to continue:',
+      `Your verification code is ${code}.`,
+      'This code expires in 10 minutes and can only be used once.',
+      'If you did not request this code, you can safely ignore this email.',
+    ],
+  })
 }
 
 export async function sendEmail(msg: EmailMessage): Promise<void> {

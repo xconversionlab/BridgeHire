@@ -2,7 +2,7 @@ import { Prisma, type Role } from '@prisma/client'
 import { db } from '../db'
 import { ApiError } from '../errors'
 import { hashPassword, verifyPassword } from '../auth/password'
-import { verifyOtp } from '../auth/otp'
+import { verifyOtp, consumeOtp } from '../auth/otp'
 import { createSession, revokeAllSessions } from '../auth/session'
 import { audit } from '../audit'
 import { CONSENT_VERSION } from '@/lib/constants'
@@ -29,12 +29,12 @@ async function recordConsents(userId: string, consents: Consents, ip?: string) {
 }
 
 /**
- * OTP verify → login or signup (PRD §7: "OTP verify → role selection").
- * If the phone is unknown, `role`, `fullName` and `consents` are required and
+ * OTP verify → login or signup.
+ * If the email is unknown, role, fullName and consents are required and
  * an account is created; otherwise this is a plain login.
  */
 export async function loginOrRegisterWithOtp(input: {
-  phone: string
+  email: string
   code: string
   role?: Role
   fullName?: string
@@ -42,15 +42,16 @@ export async function loginOrRegisterWithOtp(input: {
   ip?: string
   userAgent?: string
 }): Promise<{ userId: string; role: Role; isNew: boolean }> {
-  await verifyOtp(input.phone, input.code)
+  const otp = await verifyOtp(input.email, input.code)
 
-  const existing = await db.user.findUnique({ where: { phone: input.phone } })
+  const existing = await db.user.findUnique({ where: { email: input.email } })
   if (existing) {
     if (existing.deletedAt) throw ApiError.forbidden('This account has been deleted.')
     if (existing.isSuspended) throw new ApiError('SUSPENDED', 'This account is suspended. Contact support@bridgehire.in.')
-    if (!existing.isPhoneVerified) {
-      await db.user.update({ where: { id: existing.id }, data: { isPhoneVerified: true } })
+    if (!existing.isEmailVerified) {
+      await db.user.update({ where: { id: existing.id }, data: { isEmailVerified: true } })
     }
+    await consumeOtp(otp?.id ?? null)
     await createSession(existing.id, { ip: input.ip, userAgent: input.userAgent })
     return { userId: existing.id, role: existing.role, isNew: false }
   }
@@ -63,18 +64,19 @@ export async function loginOrRegisterWithOtp(input: {
 
   const user = await db.user.create({
     data: {
-      phone: input.phone,
+      email: input.email,
       role: input.role,
       fullName: input.fullName,
-      isPhoneVerified: true,
+      isEmailVerified: true,
       notificationPrefs: {},
     },
   })
+  await consumeOtp(otp?.id ?? null)
   await recordConsents(user.id, input.consents, input.ip)
   if (user.role === 'SEEKER') {
     await db.seekerProfile.create({ data: { userId: user.id, fullName: input.fullName } })
   }
-  await audit({ actorUserId: user.id, action: 'user.registered', entityType: 'user', entityId: user.id, newValue: { role: user.role, via: 'otp' }, ip: input.ip })
+  await audit({ actorUserId: user.id, action: 'user.registered', entityType: 'user', entityId: user.id, newValue: { role: user.role, via: 'email_otp' }, ip: input.ip })
   await createSession(user.id, { ip: input.ip, userAgent: input.userAgent })
   return { userId: user.id, role: user.role, isNew: true }
 }

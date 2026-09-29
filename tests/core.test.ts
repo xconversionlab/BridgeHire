@@ -3,7 +3,7 @@ import { computeMatch } from '../src/server/matching'
 import { computeCompleteness } from '../src/server/completeness'
 import { encryptField, decryptField, generateToken, hashToken, safeEqual, generateOtp } from '../src/server/crypto'
 import { rateLimit, __resetRateLimits } from '../src/server/rate-limit'
-import { statusChangeSchema, applySchema, jobUpsertSchema, phoneSchema } from '../src/lib/validation'
+import { statusChangeSchema, applySchema, jobUpsertSchema, phoneSchema, emailSchema } from '../src/lib/validation'
 import { ApiError } from '../src/server/errors'
 
 // ── Matching (FR-09) ─────────────────────────────────────────────────────────
@@ -195,6 +195,17 @@ describe('jobUpsertSchema', () => {
   it('requires at least one must-skill and location', () => {
     expect(jobUpsertSchema.safeParse({ ...valid, mustSkills: [] }).success).toBe(false)
     expect(jobUpsertSchema.safeParse({ ...valid, locations: [] }).success).toBe(false)
+  })
+})
+
+
+describe('emailSchema', () => {
+  it('normalises email addresses', () => {
+    expect(emailSchema.parse('  USER@Example.COM ')).toBe('user@example.com')
+  })
+
+  it('rejects malformed addresses', () => {
+    expect(emailSchema.safeParse('not-an-email').success).toBe(false)
   })
 })
 
