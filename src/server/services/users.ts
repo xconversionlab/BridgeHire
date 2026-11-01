@@ -48,10 +48,12 @@ export async function loginOrRegisterWithOtp(input: {
   if (existing) {
     if (existing.deletedAt) throw ApiError.forbidden('This account has been deleted.')
     if (existing.isSuspended) throw new ApiError('SUSPENDED', 'This account is suspended. Contact support@bridgehire.in.')
+    // Consume before changing account state or issuing a session. This makes
+    // concurrent verification attempts single-use even across app instances.
+    await consumeOtp(otp?.id ?? null)
     if (!existing.isEmailVerified) {
       await db.user.update({ where: { id: existing.id }, data: { isEmailVerified: true } })
     }
-    await consumeOtp(otp?.id ?? null)
     await createSession(existing.id, { ip: input.ip, userAgent: input.userAgent })
     return { userId: existing.id, role: existing.role, isNew: false }
   }
@@ -62,6 +64,9 @@ export async function loginOrRegisterWithOtp(input: {
   }
   if (input.role === 'ADMIN' as Role) throw ApiError.forbidden()
 
+  // Validate signup details first, then atomically claim the OTP before any
+  // account creation side effects. A concurrent replay will fail here.
+  await consumeOtp(otp?.id ?? null)
   const user = await db.user.create({
     data: {
       email: input.email,
@@ -71,7 +76,6 @@ export async function loginOrRegisterWithOtp(input: {
       notificationPrefs: {},
     },
   })
-  await consumeOtp(otp?.id ?? null)
   await recordConsents(user.id, input.consents, input.ip)
   if (user.role === 'SEEKER') {
     await db.seekerProfile.create({ data: { userId: user.id, fullName: input.fullName } })
