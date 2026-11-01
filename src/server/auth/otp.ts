@@ -2,54 +2,74 @@ import { db } from '../db'
 import { env, isProd } from '../env'
 import { ApiError } from '../errors'
 import { generateOtp, hashToken, safeEqual } from '../crypto'
-import { sendSms } from '../drivers/sms'
+import { sendOtpEmail } from '../drivers/email'
 import { logger } from '../logger'
 
-/**
- * Phone OTP — primary auth flow (PRD §15).
- * Protections (PRD §21 brute-force / abuse):
- *  - DB-backed issuance cap: max 5 codes per phone per hour (correct across instances)
- *  - 6-digit code, 10-minute expiry, single use
- *  - max 5 verification attempts per code, then the code is burned
- */
-
 const OTP_TTL_MS = 10 * 60 * 1000
+const RESEND_COOLDOWN_MS = 60 * 1000
 const MAX_PER_HOUR = 5
 const MAX_ATTEMPTS = 5
 
-export async function requestOtp(phone: string, ip?: string): Promise<{ devCode?: string }> {
-  const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000)
-  const recent = await db.otpCode.count({ where: { phone, createdAt: { gte: oneHourAgo } } })
+/**
+ * Email OTP is the primary passwordless authentication flow.
+ * Codes are hashed, expire after 10 minutes, are single-use, and are
+ * rate-limited per email and per IP at the API boundary.
+ */
+export async function requestOtp(email: string, ip?: string): Promise<{ devCode?: string }> {
+  const now = new Date()
+  const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000)
+
+  const recent = await db.otpCode.count({
+    where: { email, createdAt: { gte: oneHourAgo } },
+  })
   if (recent >= MAX_PER_HOUR) {
-    throw ApiError.rateLimited('Too many codes requested for this number. Please try again in an hour.')
+    throw ApiError.rateLimited('Too many codes requested for this email. Please try again in an hour.')
+  }
+
+  const latest = await db.otpCode.findFirst({
+    where: { email, consumedAt: null },
+    orderBy: { createdAt: 'desc' },
+    select: { createdAt: true },
+  })
+  if (latest && now.getTime() - latest.createdAt.getTime() < RESEND_COOLDOWN_MS) {
+    throw ApiError.rateLimited('Please wait a minute before requesting another code.')
   }
 
   const code = generateOtp()
-  await db.otpCode.create({
+
+  await db.otpCode.updateMany({
+    where: { email, consumedAt: null },
+    data: { consumedAt: now },
+  })
+
+  const record = await db.otpCode.create({
     data: {
-      phone,
+      email,
       codeHash: hashToken(code),
-      expiresAt: new Date(Date.now() + OTP_TTL_MS),
+      expiresAt: new Date(now.getTime() + OTP_TTL_MS),
       ip,
     },
   })
 
-  await sendSms(phone, `${code} is your BridgeHire verification code. Valid for 10 minutes. Do not share it with anyone.`)
+  try {
+    await sendOtpEmail(email, code)
+  } catch (error) {
+    await db.otpCode.delete({ where: { id: record.id } }).catch(() => undefined)
+    throw new ApiError('INTERNAL', 'We could not send the verification email. Please try again.')
+  }
 
-  // Surface the code in non-production console-driver setups so local demo login works.
-  const devCode = !isProd && env.SMS_DRIVER === 'console' ? code : undefined
+  const devCode = !isProd && env.EMAIL_DRIVER === 'console' && env.ALLOW_DEV_OTP ? code : undefined
   return { devCode }
 }
 
-export async function verifyOtp(phone: string, code: string): Promise<void> {
-  // Dev/demo backdoor — only when explicitly enabled AND not using a real SMS provider.
-  if (env.ALLOW_DEV_OTP && env.SMS_DRIVER === 'console' && safeEqual(code, env.DEV_OTP_CODE)) {
-    logger.debug('dev OTP accepted', { phone: phone.slice(0, 6) + '…' })
-    return
+export async function verifyOtp(email: string, code: string): Promise<{ id: string } | null> {
+  if (env.ALLOW_DEV_OTP && env.EMAIL_DRIVER === 'console' && safeEqual(code, env.DEV_OTP_CODE)) {
+    logger.debug('dev OTP accepted', { email })
+    return null
   }
 
   const record = await db.otpCode.findFirst({
-    where: { phone, consumedAt: null, expiresAt: { gt: new Date() } },
+    where: { email, consumedAt: null, expiresAt: { gt: new Date() } },
     orderBy: { createdAt: 'desc' },
   })
   if (!record) {
@@ -60,9 +80,26 @@ export async function verifyOtp(phone: string, code: string): Promise<void> {
   }
 
   if (!safeEqual(record.codeHash, hashToken(code))) {
-    await db.otpCode.update({ where: { id: record.id }, data: { attempts: { increment: 1 } } })
+    const updated = await db.otpCode.updateMany({
+      where: { id: record.id, consumedAt: null },
+      data: { attempts: { increment: 1 } },
+    })
+    if (updated.count === 0) {
+      throw ApiError.badRequest('That code is no longer valid. Request a new one.')
+    }
     throw ApiError.badRequest('Incorrect code. Please check and try again.')
   }
 
-  await db.otpCode.update({ where: { id: record.id }, data: { consumedAt: new Date() } })
+  return { id: record.id }
+}
+
+export async function consumeOtp(id: string | null): Promise<void> {
+  if (!id) return
+  const consumed = await db.otpCode.updateMany({
+    where: { id, consumedAt: null },
+    data: { consumedAt: new Date() },
+  })
+  if (consumed.count !== 1) {
+    throw ApiError.badRequest('That code is no longer valid. Request a new one.')
+  }
 }

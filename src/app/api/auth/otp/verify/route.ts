@@ -8,7 +8,7 @@ export const POST = handler(async (req) => {
   rateLimit(`otpv:ip:${ip}`, 30, 60 * 60 * 1000)
   const body = await parseBody(req, otpVerifySchema)
   const result = await loginOrRegisterWithOtp({
-    phone: body.phone,
+    email: body.email,
     code: body.code,
     role: body.role,
     fullName: body.fullName,

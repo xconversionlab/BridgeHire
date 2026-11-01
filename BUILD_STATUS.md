@@ -15,7 +15,7 @@ machine-verified in the build environment and what still needs human eyes.
 | HTTP smoke suite vs production server | **39/39 pass** — see below |
 
 Smoke coverage (real HTTP against `next start` + seeded DB):
-- OTP login for seeker / consultancy / admin
+- Email OTP login for seeker / consultancy / admin
 - Public job search (verified-only) + job detail
 - Apply → 201, duplicate apply → **409 DUPLICATE_APPLICATION**
 - Seeker dashboard, applications list, timeline events, notifications
@@ -39,7 +39,7 @@ Smoke coverage (real HTTP against `next start` + seeded DB):
   browser uploads weren't exercised.
 - **Mobile responsive behavior** — responsive classes are in place
   (sidebar → bottom-nav breakpoint, etc.) but unseen on a real viewport.
-- **Real SMS (MSG91) and email (Resend) delivery** — only the console
+- **Real email (Resend) delivery** — only the console
   drivers ran. The driver interfaces are wired per their docs but no real
   message was sent.
 - **S3 storage driver** — only the local driver ran. aws4fetch presigning
@@ -53,4 +53,4 @@ Smoke coverage (real HTTP against `next start` + seeded DB):
 2. Drag a candidate across the kanban; drop one on nothing; drop one on Rejected.
 3. Upload a real PDF resume as a seeker and check the parse pre-fill.
 4. Resize to mobile width; verify bottom-nav + sheets.
-5. Point `SMS_DRIVER`/`EMAIL_DRIVER` at real providers in staging and run one OTP + one status-change email.
+5. Configure `EMAIL_DRIVER=resend` in staging, send one real OTP, and verify one status-change email.

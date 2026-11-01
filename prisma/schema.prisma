@@ -185,7 +185,7 @@ model Session {
 
 model OtpCode {
   id         String     @id @default(uuid()) @db.Uuid
-  phone      String
+  email      String
   codeHash   String
   purpose    OtpPurpose @default(LOGIN)
   attempts   Int        @default(0)
@@ -194,7 +194,7 @@ model OtpCode {
   ip         String?
   createdAt  DateTime   @default(now())
 
-  @@index([phone, createdAt])
+  @@index([email, createdAt])
   @@map("otp_codes")
 }
 

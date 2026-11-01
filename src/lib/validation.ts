@@ -34,13 +34,13 @@ const skillList = z
 // ── Auth ────────────────────────────────────────────────────────────────────
 
 export const otpRequestSchema = z.object({
-  phone: phoneSchema,
+  email: emailSchema,
 })
 
 export const otpVerifySchema = z.object({
-  phone: phoneSchema,
+  email: emailSchema,
   code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code'),
-  // Required only when the phone is new (account creation)
+  // Required only when the email is new (account creation)
   role: z.enum(['SEEKER', 'CONSULTANCY']).optional(),
   fullName: z.string().trim().min(2).max(80).optional(),
   consents: z
