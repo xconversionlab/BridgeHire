@@ -43,3 +43,9 @@ if (!parsed.success) {
 
 export const env = parsed.data
 export const isProd = env.NODE_ENV === 'production'
+
+// A universal development OTP would bypass email ownership verification.
+// Fail closed rather than relying on deployment operators to remember this flag.
+if (isProd && env.ALLOW_DEV_OTP) {
+  throw new Error('ALLOW_DEV_OTP must be disabled in production')
+}
