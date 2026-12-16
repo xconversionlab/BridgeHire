@@ -13,7 +13,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { api } from '@/lib/api'
 import { useMe } from '@/lib/hooks'
 import { timeAgo, formatDate } from '@/lib/utils'
-import { PIPELINE_STAGES, STATUS_META, type AppStatus } from '@/lib/constants'
+import { JOURNEY_STEPS, type AppStatus } from '@/lib/constants'
 
 interface DashData {
   openJobs: number
@@ -22,6 +22,14 @@ interface DashData {
   newThisWeek: number
   needsAction: number
   placements30: number
+  confirmedPlacements?: number
+  staleApps?: {
+    id: string
+    status: AppStatus
+    lastStatusChangeAt: string
+    seeker: { user: { fullName: string } }
+    job: { id: string; title: string }
+  }[]
   expiring: { id: string; title: string; expiresAt: string }[]
   recentApps: {
     id: string; status: AppStatus; matchScore: number; createdAt: string
@@ -34,7 +42,7 @@ export default function ConsultancyDashboard() {
   const { data, isLoading } = useQuery({ queryKey: ['consultancy-dashboard'], queryFn: () => api.get<DashData>('/api/dashboard/consultancy') })
 
   const firstName = me?.user?.fullName?.split(' ')[0] ?? 'there'
-  const maxFunnel = data ? Math.max(1, ...PIPELINE_STAGES.map((s) => data.counts[s] ?? 0)) : 1
+  const maxFunnel = data ? Math.max(1, ...JOURNEY_STEPS.map((s) => s.statuses.reduce((n, status) => n + (data.counts[status] ?? 0), 0))) : 1
 
   return (
     <div>
@@ -46,6 +54,25 @@ export default function ConsultancyDashboard() {
 
       <VerificationBanner />
 
+      {!!data?.staleApps?.length && (
+        <Card className="mb-6 border-amber-200 bg-amber-50/60">
+          <CardHeader>
+            <CardTitle className="text-base">Needs a status update</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {data.staleApps.map((app) => (
+              <Link key={app.id} href={`/consultancy/jobs/${app.job.id}/pipeline`} className="flex items-center justify-between gap-3 rounded-lg bg-white px-3 py-2 text-sm">
+                <span className="min-w-0">
+                  <span className="font-medium">{app.seeker.user.fullName}</span>
+                  <span className="text-muted-foreground"> · {app.job.title}</span>
+                </span>
+                <StatusBadge status={app.status} />
+              </Link>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
       {isLoading ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-28 rounded-xl" />)}
@@ -55,7 +82,7 @@ export default function ConsultancyDashboard() {
           <StatCard label="Open jobs" value={data?.openJobs ?? 0} icon={Briefcase} tone="primary" />
           <StatCard label="Needs action" value={data?.needsAction ?? 0} icon={Inbox} tone="warning" hint="New & screening" />
           <StatCard label="New this week" value={data?.newThisWeek ?? 0} icon={TrendingUp} />
-          <StatCard label="Placements (30d)" value={data?.placements30 ?? 0} icon={CheckCircle2} tone="success" />
+          <StatCard label="Marked joined (30d)" value={data?.placements30 ?? 0} icon={CheckCircle2} tone="success" hint={`${data?.confirmedPlacements ?? 0} confirmed by candidates`} />
         </div>
       )}
 
@@ -73,15 +100,14 @@ export default function ConsultancyDashboard() {
               <p className="py-10 text-center text-sm text-muted-foreground">No applications yet. Post a job to start receiving candidates.</p>
             ) : (
               <div className="space-y-2.5">
-                {PIPELINE_STAGES.map((stage) => {
-                  const count = data.counts[stage] ?? 0
-                  const meta = STATUS_META[stage]
+                {JOURNEY_STEPS.map((step) => {
+                  const count = step.statuses.reduce((n, status) => n + (data.counts[status] ?? 0), 0)
                   return (
-                    <div key={stage} className="flex items-center gap-3">
-                      <span className="w-28 shrink-0 text-xs font-medium text-muted-foreground">{meta.shortLabel}</span>
+                    <div key={step.id} className="flex items-center gap-3">
+                      <span className="w-28 shrink-0 text-xs font-medium text-muted-foreground">{step.label}</span>
                       <div className="h-6 flex-1 overflow-hidden rounded-md bg-muted">
                         <div
-                          className={`flex h-full items-center justify-end rounded-md px-2 ${meta.dot} transition-all duration-500`}
+                          className="flex h-full items-center justify-end rounded-md bg-primary px-2 transition-all duration-500"
                           style={{ width: `${Math.max(count > 0 ? 8 : 0, (count / maxFunnel) * 100)}%` }}
                         >
                           {count > 0 && <span className="text-xs font-semibold text-white">{count}</span>}

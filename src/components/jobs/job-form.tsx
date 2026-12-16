@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { SkillsInput, ChipInput } from '@/components/jobs/skills-input'
 import { api, ApiClientError } from '@/lib/api'
 import { JOB_TYPES } from '@/lib/constants'
+import { draftJobDescription } from '@/lib/job-draft'
 
 export interface JobFormValues {
   title: string
@@ -83,11 +84,13 @@ export function JobForm({
     }
     try {
       if (jobId) {
-        await api.patch(`/api/jobs/${jobId}`, payload)
+        const updated = await api.patch<{ duplicateWarning?: string | null }>(`/api/jobs/${jobId}`, payload)
         toast.success('Job updated')
+        if (updated.duplicateWarning) toast.message(updated.duplicateWarning)
       } else {
-        await api.post('/api/jobs', payload)
+        const created = await api.post<{ duplicateWarning?: string | null }>('/api/jobs', payload)
         toast.success(status === 'OPEN' ? 'Job posted' : 'Draft saved')
+        if (created.duplicateWarning) toast.message(created.duplicateWarning)
       }
       router.push('/consultancy/jobs')
       router.refresh()
@@ -111,7 +114,26 @@ export function JobForm({
           <Input id="title" placeholder="e.g. Senior React Developer" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required minLength={4} />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="desc">Description</Label>
+          <div className="flex items-center justify-between gap-3">
+            <Label htmlFor="desc">Description</Label>
+            <button
+              type="button"
+              className="text-xs font-medium text-primary hover:underline"
+              onClick={() => {
+                const draft = draftJobDescription({
+                  title: form.title,
+                  mustSkills: form.mustSkills,
+                  locations: form.locations,
+                  minExpYears: form.minExpYears,
+                  jobType: form.jobType,
+                })
+                if (form.description.trim() && !window.confirm('Replace the current description with a draft?')) return
+                setForm({ ...form, description: draft })
+              }}
+            >
+              Draft from these details
+            </button>
+          </div>
           <Textarea id="desc" rows={8} placeholder="Describe the role, responsibilities, and what you’re looking for…" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} required minLength={40} />
           <p className="text-xs text-muted-foreground">{form.description.length} characters (minimum 40)</p>
         </div>

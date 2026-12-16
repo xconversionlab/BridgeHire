@@ -23,7 +23,7 @@ interface Analytics {
   trend: { date: string; applications: number; placements: number }[]
   rejections: { reason: string; label: string; count: number }[]
   recruiters: { id: string; name: string; moves: number; placements: number }[]
-  totals: { applications: number; placements: number; avgTimeToPlace: number | null; conversionRate: number }
+  totals: { applications: number; placements: number; avgTimeToPlace: number | null; conversionRate: number | null; rateHiddenReason?: string | null }
 }
 
 const REJECT_COLORS = ['#ef4444', '#f97316', '#f59e0b', '#eab308', '#84cc16', '#06b6d4', '#8b5cf6', '#ec4899', '#64748b']
@@ -71,7 +71,7 @@ export default function AnalyticsPage() {
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <MetricCard label="Applications" value={data.totals.applications} icon={Users2} />
             <MetricCard label="Placements" value={data.totals.placements} icon={TrendingUp} tone="success" />
-            <MetricCard label="Conversion" value={`${data.totals.conversionRate}%`} icon={PieIcon} tone="primary" />
+            <MetricCard label="Conversion" value={data.totals.conversionRate == null ? '—' : `${data.totals.conversionRate}%`} icon={PieIcon} tone="primary" hint={data.totals.rateHiddenReason ?? undefined} />
             <MetricCard label="Avg. time to place" value={data.totals.avgTimeToPlace != null ? `${data.totals.avgTimeToPlace}d` : '—'} icon={Clock} />
           </div>
 
@@ -177,7 +177,7 @@ export default function AnalyticsPage() {
   )
 }
 
-function MetricCard({ label, value, icon: Icon, tone = 'default' }: { label: string; value: string | number; icon: React.ComponentType<{ className?: string }>; tone?: 'default' | 'primary' | 'success' }) {
+function MetricCard({ label, value, icon: Icon, tone = 'default', hint }: { label: string; value: string | number; icon: React.ComponentType<{ className?: string }>; tone?: 'default' | 'primary' | 'success'; hint?: string }) {
   const toneCls = { default: 'text-foreground', primary: 'text-primary', success: 'text-emerald-600' }[tone]
   return (
     <Card>
@@ -187,6 +187,7 @@ function MetricCard({ label, value, icon: Icon, tone = 'default' }: { label: str
           <Icon className={`h-4 w-4 ${toneCls}`} />
         </div>
         <p className={`mt-2 font-display text-3xl font-bold tabular-nums ${toneCls}`}>{value}</p>
+        {hint && <p className="mt-2 text-xs text-muted-foreground">{hint}</p>}
       </CardContent>
     </Card>
   )

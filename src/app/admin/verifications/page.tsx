@@ -117,17 +117,17 @@ function ReviewDrawer({ orgId, onClose }: { orgId: string | null; onClose: () =>
   })
 
   const [notes, setNotes] = useState('')
-  const [busy, setBusy] = useState<'verify' | 'reject' | null>(null)
+  const [busy, setBusy] = useState<'verify' | 'reject' | 'suspend' | null>(null)
 
-  async function decide(decision: 'VERIFIED' | 'REJECTED') {
-    if (decision === 'REJECTED' && !notes.trim()) {
-      toast.error('Please add a note explaining the rejection.')
+  async function decide(decision: 'VERIFIED' | 'REJECTED' | 'SUSPENDED') {
+    if ((decision === 'REJECTED' || decision === 'SUSPENDED') && !notes.trim()) {
+      toast.error('Please add a note explaining the decision.')
       return
     }
-    setBusy(decision === 'VERIFIED' ? 'verify' : 'reject')
+    setBusy(decision === 'VERIFIED' ? 'verify' : decision === 'SUSPENDED' ? 'suspend' : 'reject')
     try {
       await api.post(`/api/admin/orgs/${orgId}/verify`, { decision, notes: notes || undefined })
-      toast.success(decision === 'VERIFIED' ? 'Consultancy verified' : 'Consultancy rejected')
+      toast.success(decision === 'VERIFIED' ? 'Consultancy verified' : decision === 'SUSPENDED' ? 'Consultancy suspended' : 'Consultancy rejected')
       qc.invalidateQueries({ queryKey: ['verification-queue'] })
       qc.invalidateQueries({ queryKey: ['admin-stats'] })
       onClose()
@@ -229,6 +229,14 @@ function ReviewDrawer({ orgId, onClose }: { orgId: string | null; onClose: () =>
                 </Button>
                 <Button className="flex-1 bg-emerald-600 hover:bg-emerald-700" onClick={() => decide('VERIFIED')} disabled={!!busy}>
                   {busy === 'verify' ? <Loader2 className="h-4 w-4 animate-spin" /> : <><CheckCircle2 className="h-4 w-4" /> Verify</>}
+                </Button>
+              </div>
+            )}
+            {data.verificationStatus === 'VERIFIED' && (
+              <div className="space-y-3 border-t p-6">
+                <Textarea placeholder="Why is this consultancy being suspended?" value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} />
+                <Button variant="outline" className="w-full border-destructive/40 text-destructive" onClick={() => decide('SUSPENDED')} disabled={!!busy}>
+                  {busy === 'suspend' ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Suspend consultancy'}
                 </Button>
               </div>
             )}

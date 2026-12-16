@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { ArrowLeft } from 'lucide-react'
 import { Logo } from '@/components/brand/logo'
 import { Button } from '@/components/ui/button'
+import { POWERED_BY } from '@/lib/constants'
 
 export function LegalShell({ title, updated, children }: { title: string; updated: string; children: React.ReactNode }) {
   return (
@@ -18,6 +19,9 @@ export function LegalShell({ title, updated, children }: { title: string; update
         <div className="prose prose-sm mt-8 max-w-none text-foreground/80 [&_h2]:font-display [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:text-ink [&_h2]:mt-8 [&_h2]:mb-2 [&_p]:mb-3 [&_ul]:mb-3 [&_li]:mb-1">
           {children}
         </div>
+        <p className="mt-12 text-xs text-muted-foreground">
+          <a href={POWERED_BY.href} className="hover:text-foreground" rel="noopener noreferrer">{POWERED_BY.label}</a>
+        </p>
       </div>
     </div>
   )

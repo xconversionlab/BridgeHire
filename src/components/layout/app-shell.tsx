@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useState } from 'react'
 import {
-  LayoutDashboard, Briefcase, Inbox, KanbanSquare, Users2, BarChart3, Settings,
+  LayoutDashboard, Briefcase, KanbanSquare, Users2, BarChart3, Settings,
   FileText, Search, ShieldCheck, Flag, ScrollText, LogOut, Menu, Building2, UserRound,
 } from 'lucide-react'
 import { Logo } from '@/components/brand/logo'
@@ -15,8 +15,8 @@ import {
   DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu'
 import { useMe, useLogout } from '@/lib/hooks'
-import { initials } from '@/lib/utils'
-import { cn } from '@/lib/utils'
+import { POWERED_BY } from '@/lib/constants'
+import { cn, initials } from '@/lib/utils'
 
 interface NavItem {
   href: string
@@ -25,33 +25,33 @@ interface NavItem {
 }
 
 const SEEKER_NAV: NavItem[] = [
-  { href: '/seeker', label: 'Dashboard', icon: LayoutDashboard },
+  { href: '/seeker', label: 'Home', icon: LayoutDashboard },
   { href: '/jobs', label: 'Find jobs', icon: Search },
-  { href: '/seeker/applications', label: 'My applications', icon: FileText },
+  { href: '/seeker/applications', label: 'Applications', icon: FileText },
   { href: '/seeker/profile', label: 'Profile', icon: UserRound },
 ]
 
 const CONSULTANCY_NAV: NavItem[] = [
-  { href: '/consultancy', label: 'Dashboard', icon: LayoutDashboard },
+  { href: '/consultancy', label: 'Overview', icon: LayoutDashboard },
   { href: '/consultancy/jobs', label: 'Jobs', icon: Briefcase },
-  { href: '/consultancy/inbox', label: 'Inbox', icon: Inbox },
+  { href: '/consultancy/talent', label: 'Candidates', icon: Users2 },
   { href: '/consultancy/pipeline', label: 'Pipeline', icon: KanbanSquare },
-  { href: '/consultancy/talent', label: 'Talent', icon: Users2 },
   { href: '/consultancy/analytics', label: 'Analytics', icon: BarChart3 },
-  { href: '/consultancy/team', label: 'Team', icon: Building2 },
 ]
 
 const ADMIN_NAV: NavItem[] = [
   { href: '/admin', label: 'Overview', icon: LayoutDashboard },
-  { href: '/admin/verifications', label: 'Verifications', icon: ShieldCheck },
+  { href: '/admin/verifications', label: 'Verification', icon: ShieldCheck },
   { href: '/admin/users', label: 'Users', icon: Users2 },
-  { href: '/admin/flags', label: 'Flags', icon: Flag },
+  { href: '/admin/jobs', label: 'Jobs', icon: Briefcase },
+  { href: '/admin/flags', label: 'Reports', icon: Flag },
+  { href: '/admin/subscriptions', label: 'Plans', icon: Building2 },
   { href: '/admin/audit', label: 'Audit log', icon: ScrollText },
 ]
 
 function navFor(role?: string): { nav: NavItem[]; settingsHref: string | null; mobile: NavItem[] } {
   if (role === 'CONSULTANCY')
-    return { nav: CONSULTANCY_NAV, settingsHref: '/consultancy/settings', mobile: [CONSULTANCY_NAV[0]!, CONSULTANCY_NAV[2]!, CONSULTANCY_NAV[3]!, CONSULTANCY_NAV[5]!] }
+    return { nav: CONSULTANCY_NAV, settingsHref: '/consultancy/settings', mobile: CONSULTANCY_NAV }
   if (role === 'ADMIN') return { nav: ADMIN_NAV, settingsHref: null, mobile: ADMIN_NAV.slice(0, 4) }
   return { nav: SEEKER_NAV, settingsHref: '/seeker/settings', mobile: SEEKER_NAV }
 }
@@ -131,6 +131,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
         <div className="border-t p-3">
           <UserMenu />
+          <a href={POWERED_BY.href} className="mt-2 block px-2 text-[11px] text-muted-foreground hover:text-foreground" rel="noopener noreferrer">
+            {POWERED_BY.label}
+          </a>
         </div>
       </aside>
 

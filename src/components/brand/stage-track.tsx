@@ -1,7 +1,7 @@
 'use client'
 
 import { Check, X } from 'lucide-react'
-import { PIPELINE_STAGES, STATUS_META, type AppStatus } from '@/lib/constants'
+import { JOURNEY_STEPS, STATUS_META, journeyIndex, type AppStatus } from '@/lib/constants'
 import { cn } from '@/lib/utils'
 
 /**
@@ -17,7 +17,7 @@ import { cn } from '@/lib/utils'
  * single honest marker rather than pretending progress continued.
  */
 
-const STAGE_SHORT = PIPELINE_STAGES.map((s) => STATUS_META[s].shortLabel)
+const STAGE_SHORT = JOURNEY_STEPS.map((s) => s.label)
 
 export function StageTrack({
   status,
@@ -35,7 +35,7 @@ export function StageTrack({
   const terminated = isRejected || isWithdrawn
 
   // Index of the furthest reached pipeline stage (JOINED = last span filled).
-  const currentIndex = terminated ? -1 : PIPELINE_STAGES.indexOf(status as (typeof PIPELINE_STAGES)[number])
+  const currentIndex = terminated ? -1 : journeyIndex(status)
 
   const spanH = size === 'sm' ? 'h-1.5' : size === 'lg' ? 'h-2.5' : 'h-2'
   const nodeSize = size === 'sm' ? 'h-3 w-3' : size === 'lg' ? 'h-5 w-5' : 'h-4 w-4'
@@ -65,12 +65,12 @@ export function StageTrack({
   return (
     <div className={cn('w-full', className)}>
       <div className="flex items-center">
-        {PIPELINE_STAGES.map((stage, i) => {
+        {JOURNEY_STEPS.map((step, i) => {
           const done = i < currentIndex
           const current = i === currentIndex
-          const isLast = i === PIPELINE_STAGES.length - 1
+          const isLast = i === JOURNEY_STEPS.length - 1
           return (
-            <div key={stage} className="flex flex-1 items-center last:flex-none">
+            <div key={step.id} className="flex flex-1 items-center last:flex-none">
               <div
                 className={cn(
                   'flex shrink-0 items-center justify-center rounded-full ring-2 transition-all duration-300',

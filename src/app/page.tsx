@@ -3,7 +3,7 @@ import { ShieldCheck, Eye, Route, ArrowRight, Search, FileCheck2, Users2, BadgeC
 import { Logo } from '@/components/brand/logo'
 import { StageTrack } from '@/components/brand/stage-track'
 import { Button } from '@/components/ui/button'
-import { TAGLINE } from '@/lib/constants'
+import { TAGLINE, POWERED_BY } from '@/lib/constants'
 import { getSessionUser } from '@/server/auth/session'
 import { db } from '@/server/db'
 
@@ -13,8 +13,16 @@ async function homeCounts() {
   try {
     const [orgs, jobs, placements] = await Promise.all([
       db.consultancyOrg.count({ where: { verificationStatus: 'VERIFIED' } }),
-      db.job.count({ where: { status: 'OPEN', org: { verificationStatus: 'VERIFIED' } } }),
-      db.application.count({ where: { status: 'JOINED' } }),
+      db.job.count({
+        where: {
+          status: 'OPEN',
+          org: { verificationStatus: 'VERIFIED' },
+          OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+        },
+      }),
+      db.placementConfirmation.count({
+        where: { recruiterConfirmedAt: { not: null }, seekerConfirmedAt: { not: null } },
+      }),
     ])
     return { orgs, jobs, placements }
   } catch {
@@ -93,7 +101,7 @@ export default async function HomePage() {
             <div className="mx-auto mt-10 grid max-w-2xl grid-cols-3 gap-4 text-center">
               <Stat value={counts.orgs} label="Verified consultancies" />
               <Stat value={counts.jobs} label="Open roles" />
-              <Stat value={counts.placements} label="Placements made" />
+              <Stat value={counts.placements} label="Confirmed placements" />
             </div>
           )}
         </div>
@@ -156,9 +164,10 @@ export default async function HomePage() {
         <div className="container flex flex-col items-center justify-between gap-4 sm:flex-row">
           <Logo />
           <p className="text-sm text-muted-foreground">© {new Date().getFullYear()} BridgeHire. Verified consultancies, transparent journeys.</p>
-          <div className="flex gap-4 text-sm text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-center gap-4 text-sm text-muted-foreground">
             <Link href="/legal/privacy" className="hover:text-foreground">Privacy</Link>
             <Link href="/legal/terms" className="hover:text-foreground">Terms</Link>
+            <a href={POWERED_BY.href} className="hover:text-foreground" rel="noopener noreferrer">{POWERED_BY.label}</a>
           </div>
         </div>
       </footer>

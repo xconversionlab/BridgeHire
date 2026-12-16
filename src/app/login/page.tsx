@@ -142,6 +142,9 @@ function PasswordLogin() {
           <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input id="pw" type="password" autoComplete="current-password" placeholder="••••••••" className="pl-9" value={password} onChange={(e) => setPassword(e.target.value)} required />
         </div>
+        <div className="text-right">
+          <Link href="/forgot-password" className="text-xs font-medium text-primary hover:underline">Forgot password?</Link>
+        </div>
       </div>
       <Button type="submit" className="w-full" disabled={loading}>
         {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Sign in'}

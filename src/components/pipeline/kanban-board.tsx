@@ -17,7 +17,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { api, ApiClientError } from '@/lib/api'
 import { initials } from '@/lib/utils'
-import { PIPELINE_STAGES, STATUS_META, REJECTION_REASONS, type AppStatus } from '@/lib/constants'
+import { JOURNEY_STEPS, STATUS_META, REJECTION_REASONS, type AppStatus } from '@/lib/constants'
 import { cn } from '@/lib/utils'
 
 export interface PipelineCandidate {
@@ -35,9 +35,16 @@ export interface PipelineCandidate {
 /** Groups candidates by status into the pipeline columns. */
 function groupByStage(candidates: PipelineCandidate[]) {
   const map: Record<string, PipelineCandidate[]> = {}
-  for (const stage of PIPELINE_STAGES) map[stage] = []
+  for (const step of JOURNEY_STEPS) map[step.id] = []
+  map.REJECTED = []
   for (const c of candidates) {
-    if (map[c.status]) map[c.status]!.push(c)
+    if (c.status === 'REJECTED') {
+      map.REJECTED!.push(c)
+      continue
+    }
+    if (c.status === 'WITHDRAWN') continue
+    const step = JOURNEY_STEPS.find((s) => (s.statuses as readonly string[]).includes(c.status))
+    if (step) map[step.id]!.push(c)
   }
   return map
 }
@@ -122,36 +129,38 @@ export function KanbanBoard({
     if (!destination) return
     if (destination.droppableId === source.droppableId) return
 
-    const to = destination.droppableId as AppStatus
+    const destinationId = destination.droppableId
     const candidate = effective.find((c) => c.id === draggableId)
     if (!candidate) return
 
-    if (to === 'REJECTED') {
+    if (destinationId === 'REJECTED') {
       setPendingReject({ candidate })
       setRejectReason(REJECTION_REASONS[0]!.value)
       setRejectNote('')
       return
     }
-    commitMove(candidate, to)
+    const step = JOURNEY_STEPS.find((s) => s.id === destinationId)
+    if (!step) return
+    if ((step.statuses as readonly string[]).includes(candidate.status)) return
+    commitMove(candidate, step.dropStatus)
   }
 
   return (
     <>
       <DragDropContext onDragEnd={onDragEnd}>
         <div className="flex gap-3 overflow-x-auto pb-4">
-          {PIPELINE_STAGES.map((stage) => {
-            const items = columns[stage] ?? []
-            const meta = STATUS_META[stage]
+          {JOURNEY_STEPS.map((step) => {
+            const items = columns[step.id] ?? []
             return (
-              <div key={stage} className="flex w-72 shrink-0 flex-col">
+              <div key={step.id} className="flex w-64 shrink-0 flex-col">
                 <div className="mb-2 flex items-center justify-between px-1">
                   <div className="flex items-center gap-2">
-                    <span className={cn('h-2.5 w-2.5 rounded-full', meta.dot)} />
-                    <span className="text-sm font-semibold text-foreground">{meta.shortLabel}</span>
+                    <span className={cn('h-2.5 w-2.5 rounded-full', step.id === 'JOINED' ? 'bg-emerald-600' : 'bg-primary')} />
+                    <span className="text-sm font-semibold text-foreground">{step.label}</span>
                   </div>
                   <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">{items.length}</span>
                 </div>
-                <Droppable droppableId={stage}>
+                <Droppable droppableId={step.id}>
                   {(provided, snapshot) => (
                     <div
                       ref={provided.innerRef}
@@ -212,6 +221,35 @@ export function KanbanBoard({
               </div>
             )
           })}
+          <div className="flex w-56 shrink-0 flex-col">
+            <div className="mb-2 flex items-center justify-between px-1">
+              <span className="text-sm font-semibold text-red-600">Not selected</span>
+              <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">{(columns.REJECTED ?? []).length}</span>
+            </div>
+            <Droppable droppableId="REJECTED">
+              {(provided, snapshot) => (
+                <div
+                  ref={provided.innerRef}
+                  {...provided.droppableProps}
+                  className={cn(
+                    'flex min-h-[120px] flex-1 flex-col gap-2 rounded-xl border-2 border-dashed p-2',
+                    snapshot.isDraggingOver ? 'border-red-300 bg-red-50' : 'border-transparent bg-red-50/40',
+                  )}
+                >
+                  {(columns.REJECTED ?? []).map((c) => (
+                    <button key={c.id} type="button" onClick={() => onOpenCandidate(c.id)} className="rounded-lg border bg-card p-3 text-left text-sm">
+                      <p className="truncate font-medium">{c.seeker.user.fullName}</p>
+                      <p className="truncate text-xs text-muted-foreground">{showJob ? c.job?.title : 'Not selected'}</p>
+                    </button>
+                  ))}
+                  {provided.placeholder}
+                  {(columns.REJECTED ?? []).length === 0 && !snapshot.isDraggingOver && (
+                    <p className="py-4 text-center text-xs text-muted-foreground/70">Drop to reject</p>
+                  )}
+                </div>
+              )}
+            </Droppable>
+          </div>
         </div>
       </DragDropContext>
 

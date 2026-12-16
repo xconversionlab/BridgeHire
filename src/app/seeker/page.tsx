@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useQuery } from '@tanstack/react-query'
-import { FileText, Search, TrendingUp, Sparkles, ArrowRight, Upload, CheckCircle2 } from 'lucide-react'
+import { FileText, Search, TrendingUp, Sparkles, ArrowRight, Upload, CheckCircle2, Bookmark } from 'lucide-react'
 import { PageHeader, StatCard } from '@/components/layout/page-header'
 import { StatusBadge } from '@/components/brand/status-badge'
 import { JobCard, type JobCardData } from '@/components/jobs/job-card'
@@ -31,7 +31,11 @@ export default function SeekerDashboard() {
   })
   const { data: recommended } = useQuery({
     queryKey: ['recommended-jobs'],
-    queryFn: () => api.get<{ jobs: JobCardData[] }>('/api/jobs?sort=match&limit=4'),
+    queryFn: () => api.get<{ jobs: JobCardData[] }>('/api/jobs?sort=match&limit=4&excludeApplied=true'),
+  })
+  const { data: saved } = useQuery({
+    queryKey: ['saved-jobs'],
+    queryFn: () => api.get<Array<{ savedAt: string; job: JobCardData }>>('/api/saved-jobs'),
   })
 
   const firstName = me?.user?.fullName?.split(' ')[0] ?? 'there'
@@ -135,6 +139,19 @@ export default function SeekerDashboard() {
           )}
         </div>
       </div>
+
+      {saved && saved.length > 0 && (
+        <div className="mt-8">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="flex items-center gap-2 font-display text-lg font-semibold text-ink">
+              <Bookmark className="h-4 w-4 text-primary" /> Saved jobs
+            </h2>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            {saved.slice(0, 4).map((row) => <JobCard key={row.job.id} job={row.job} />)}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

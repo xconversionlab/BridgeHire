@@ -16,6 +16,8 @@ import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { KycUploader } from '@/components/layout/kyc-uploader'
 import { api, ApiClientError } from '@/lib/api'
+import { PasswordCard } from '@/components/layout/password-card'
+import { useMe } from '@/lib/hooks'
 
 interface OrgResp {
   name: string
@@ -34,21 +36,23 @@ interface OrgResp {
 
 function SettingsInner() {
   const params = useSearchParams()
-  const initialTab = params.get('tab') === 'verification' ? 'verification' : 'profile'
+  const me = useMe()
+  const initialTab = params.get('tab') === 'verification' ? 'verification' : params.get('tab') === 'plan' ? 'plan' : 'profile'
   const [tab, setTab] = useState(initialTab)
   const { data, isLoading, refetch } = useQuery({ queryKey: ['org'], queryFn: () => api.get<OrgResp>('/api/org') })
 
   return (
     <div className="mx-auto max-w-2xl">
-      <PageHeader title="Consultancy settings" description="Manage your public profile and verification." />
+      <PageHeader title="Settings" description="Profile, verification, team, and plan." />
 
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList className="grid w-full max-w-sm grid-cols-2">
+        <TabsList className="grid w-full grid-cols-3">
           <TabsTrigger value="profile">Profile</TabsTrigger>
           <TabsTrigger value="verification" className="gap-1.5">
             Verification
             {data && data.verificationStatus === 'VERIFIED' && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />}
           </TabsTrigger>
+          <TabsTrigger value="plan">Plan</TabsTrigger>
         </TabsList>
 
         <TabsContent value="profile">
@@ -57,6 +61,20 @@ function SettingsInner() {
 
         <TabsContent value="verification">
           {isLoading || !data ? <Skeleton className="h-96 rounded-xl" /> : <VerificationTab org={data} onChange={refetch} />}
+        </TabsContent>
+
+        <TabsContent value="plan" className="space-y-6">
+          <PlanTab />
+          <PasswordCard hasPassword={me.data?.hasPassword} />
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Team</CardTitle>
+              <CardDescription>Invite recruiters without leaving the hiring workflow.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Button asChild variant="outline"><a href="/consultancy/team">Manage team</a></Button>
+            </CardContent>
+          </Card>
         </TabsContent>
       </Tabs>
     </div>
@@ -197,6 +215,35 @@ function VerificationTab({ org, onChange }: { org: OrgResp; onChange: () => void
         </Card>
       )}
     </div>
+  )
+}
+
+function PlanTab() {
+  const { data, isLoading } = useQuery({
+    queryKey: ['org-plan'],
+    queryFn: () => api.get<{
+      tier: string
+      billingEnabled: boolean
+      plan: { name: string; jobLimit: number | null; seatLimit: number | null; highlights: string[] }
+      plans: { tier: string; name: string; jobLimit: number | null; seatLimit: number | null; highlights: string[] }[]
+    }>('/api/org/plan'),
+  })
+  if (isLoading || !data) return <Skeleton className="h-40 rounded-xl" />
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">Plan · {data.plan.name}</CardTitle>
+        <CardDescription>Billing is not active. These allowances are prepared for later and do not limit you today.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        <p className="text-muted-foreground">
+          Open jobs: {data.plan.jobLimit ?? 'Custom'} · Seats: {data.plan.seatLimit ?? 'Custom'}
+        </p>
+        <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
+          {data.plan.highlights.map((h) => <li key={h}>{h}</li>)}
+        </ul>
+      </CardContent>
+    </Card>
   )
 }
 

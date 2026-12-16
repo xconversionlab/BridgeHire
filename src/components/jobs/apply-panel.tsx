@@ -1,10 +1,10 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { toast } from 'sonner'
-import { Loader2, Send, Flag, CheckCircle2 } from 'lucide-react'
+import { Loader2, Send, Flag, CheckCircle2, Bookmark } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
@@ -42,6 +42,34 @@ export function ApplyPanel({
   const [expectedCtc, setExpectedCtc] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [applied, setApplied] = useState(hasApplied)
+  const [saved, setSaved] = useState(false)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (me?.user?.role !== 'SEEKER') return
+    api.get<Array<{ job: { id: string } }>>('/api/saved-jobs')
+      .then((rows) => setSaved(rows.some((row) => row.job.id === jobId)))
+      .catch(() => undefined)
+  }, [me?.user?.role, jobId])
+
+  async function toggleSave() {
+    setSaving(true)
+    try {
+      if (saved) {
+        await api.del(`/api/saved-jobs/${jobId}`)
+        setSaved(false)
+        toast.success('Removed from saved jobs')
+      } else {
+        await api.post('/api/saved-jobs', { jobId })
+        setSaved(true)
+        toast.success('Saved')
+      }
+    } catch (err) {
+      toast.error(err instanceof ApiClientError ? err.message : 'Could not update saved jobs')
+    } finally {
+      setSaving(false)
+    }
+  }
 
   async function submit() {
     setSubmitting(true)
@@ -95,6 +123,9 @@ export function ApplyPanel({
         <Button asChild variant="outline" size="lg" className="w-full">
           <Link href={applicationId ? `/seeker/applications/${applicationId}` : '/seeker/applications'}>Track application</Link>
         </Button>
+        <Button type="button" variant="ghost" className="w-full" onClick={toggleSave} disabled={saving}>
+          <Bookmark className={`h-4 w-4 ${saved ? 'fill-current' : ''}`} /> {saved ? 'Saved' : 'Save job'}
+        </Button>
       </div>
     )
   }
@@ -128,6 +159,9 @@ export function ApplyPanel({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <Button type="button" variant="outline" className="w-full" onClick={toggleSave} disabled={saving}>
+        <Bookmark className={`h-4 w-4 ${saved ? 'fill-current' : ''}`} /> {saved ? 'Saved' : 'Save job'}
+      </Button>
       <ReportJob jobId={jobId} />
     </div>
   )
@@ -140,7 +174,13 @@ function ReportJob({ jobId }: { jobId: string }) {
   const [note, setNote] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
-  if (!me?.user) return null
+  if (!me?.user) {
+    return (
+      <Link href={`/login?next=/jobs/${jobId}`} className="mx-auto flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground">
+        <Flag className="h-3 w-3" /> Sign in to report this job
+      </Link>
+    )
+  }
 
   async function report() {
     setSubmitting(true)

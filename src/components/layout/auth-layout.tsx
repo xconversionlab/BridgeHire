@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { Logo } from '@/components/brand/logo'
 import { StageTrack } from '@/components/brand/stage-track'
 import { ShieldCheck } from 'lucide-react'
+import { POWERED_BY } from '@/lib/constants'
 
 export function AuthLayout({ children, title, subtitle }: { children: React.ReactNode; title: string; subtitle?: string }) {
   return (
@@ -41,6 +42,9 @@ export function AuthLayout({ children, title, subtitle }: { children: React.Reac
           <h1 className="font-display text-2xl font-bold tracking-tight text-ink">{title}</h1>
           {subtitle && <p className="mt-1.5 text-sm text-muted-foreground">{subtitle}</p>}
           <div className="mt-8">{children}</div>
+          <p className="mt-10 text-center text-xs text-muted-foreground">
+            <a href={POWERED_BY.href} className="hover:text-foreground" rel="noopener noreferrer">{POWERED_BY.label}</a>
+          </p>
         </div>
       </div>
     </div>
