@@ -34,13 +34,13 @@ const skillList = z
 // ── Auth ────────────────────────────────────────────────────────────────────
 
 export const otpRequestSchema = z.object({
-  phone: phoneSchema,
+  email: emailSchema,
 })
 
 export const otpVerifySchema = z.object({
-  phone: phoneSchema,
+  email: emailSchema,
   code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code'),
-  // Required only when the phone is new (account creation)
+  // Required only when the email is new (account creation)
   role: z.enum(['SEEKER', 'CONSULTANCY']).optional(),
   fullName: z.string().trim().min(2).max(80).optional(),
   consents: z
@@ -55,6 +55,45 @@ export const otpVerifySchema = z.object({
 export const loginSchema = z.object({
   email: emailSchema,
   password: z.string().min(1, 'Enter your password'),
+})
+
+export const passwordResetRequestSchema = z.object({
+  email: emailSchema,
+})
+
+export const passwordResetSchema = z.object({
+  token: z.string().trim().min(20).max(200),
+  password: passwordSchema,
+})
+
+export const passwordChangeSchema = z.object({
+  currentPassword: z.string().max(200).optional(),
+  password: passwordSchema,
+})
+
+export const interviewSchema = z.object({
+  scheduledAt: z.coerce.date(),
+  mode: z.enum(['VIDEO', 'PHONE', 'IN_PERSON']),
+  detail: z.string().trim().max(300).optional().or(z.literal('')),
+  note: z.string().trim().max(500).optional().or(z.literal('')),
+})
+
+export const savedJobSchema = z.object({
+  jobId: uuidSchema,
+})
+
+export const subscriptionConfigSchema = z.object({
+  plans: z.array(z.object({
+    tier: z.enum(['FREE', 'GROWTH', 'ENTERPRISE']),
+    name: z.string().trim().min(2).max(40),
+    jobLimit: z.number().int().positive().max(10000).nullable(),
+    seatLimit: z.number().int().positive().max(1000).nullable(),
+    highlights: z.array(z.string().trim().min(1).max(80)).max(6),
+  })).length(3),
+})
+
+export const moderateJobSchema = z.object({
+  action: z.enum(['pause', 'reopen', 'close']),
 })
 
 export const registerEmailSchema = z.object({
@@ -172,6 +211,7 @@ export const jobSearchSchema = z.object({
   sort: z.enum(['recent', 'salary', 'match']).default('recent'),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(12),
+  excludeApplied: z.enum(['true', 'false']).optional(),
 })
 
 // ── Applications ────────────────────────────────────────────────────────────
@@ -271,7 +311,7 @@ export const notificationPrefsSchema = z.record(
 // ── Admin ───────────────────────────────────────────────────────────────────
 
 export const verifyOrgSchema = z.object({
-  decision: z.enum(['VERIFIED', 'REJECTED']),
+  decision: z.enum(['VERIFIED', 'REJECTED', 'SUSPENDED']),
   notes: z.string().trim().max(1000).optional().or(z.literal('')),
 })
 

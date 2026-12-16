@@ -17,6 +17,7 @@ import {
 import { api, ApiClientError } from '@/lib/api'
 import { useMe, useLogout } from '@/lib/hooks'
 import { NOTIFICATION_CATALOG } from '@/lib/constants'
+import { PasswordCard } from '@/components/layout/password-card'
 
 interface ProfileResp {
   poolOptIn: boolean
@@ -77,6 +78,7 @@ export default function SettingsPage() {
   return (
     <div className="mx-auto max-w-2xl">
       <PageHeader title="Settings" description="Manage notifications, privacy, and your data." />
+      <div className="mb-6"><PasswordCard hasPassword={me?.hasPassword} /></div>
 
       {isLoading ? (
         <div className="space-y-4">{Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-40 rounded-xl" />)}</div>

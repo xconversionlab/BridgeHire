@@ -4,7 +4,7 @@ import { ApiError } from '../errors'
 import { audit } from '../audit'
 import { encryptField, decryptField, generateToken, hashToken } from '../crypto'
 import { slugify, maskIdentifier } from '@/lib/utils'
-import { storage, buildFileKey, validateUpload, KYC_MIME_TYPES, KYC_MAX_BYTES } from '../drivers/storage'
+import { storage, buildFileKey, validateUpload, assertFileSignature, KYC_MIME_TYPES, KYC_MAX_BYTES } from '../drivers/storage'
 import { sendEmail } from '../drivers/email'
 import { emitEvent } from '../notify'
 import { env } from '../env'
@@ -53,6 +53,10 @@ export async function createOrg(userId: string, input: OrgCreateInput, ip?: stri
 }
 
 export async function updateOrg(orgId: string, actorUserId: string, input: Partial<OrgCreateInput>) {
+  const existing = await db.consultancyOrg.findUnique({ where: { id: orgId }, select: { verificationStatus: true } })
+  if (!existing) throw ApiError.notFound('Consultancy not found.')
+  const identityTouched = input.gstNumber !== undefined || input.panNumber !== undefined || input.licenseNumber !== undefined
+  const mustReverify = existing.verificationStatus === 'VERIFIED' && identityTouched
   const org = await db.consultancyOrg.update({
     where: { id: orgId },
     data: {
@@ -66,9 +70,14 @@ export async function updateOrg(orgId: string, actorUserId: string, input: Parti
       ...(input.city !== undefined && { city: input.city }),
       ...(input.state !== undefined && { state: input.state }),
       ...(input.pincode !== undefined && { pincode: input.pincode || null }),
+      ...(mustReverify && {
+        verificationStatus: 'PENDING',
+        verifiedAt: null,
+        verificationNotes: 'Identity details changed and need to be reviewed again.',
+      }),
     },
   })
-  await audit({ actorUserId, action: 'org.updated', entityType: 'org', entityId: orgId })
+  await audit({ actorUserId, action: 'org.updated', entityType: 'org', entityId: orgId, newValue: mustReverify ? { reverification: true } : undefined })
   return org
 }
 
@@ -95,6 +104,7 @@ export async function getOrgForMember(orgId: string) {
 export async function uploadKycDoc(orgId: string, actorUserId: string, docType: KycDocType, file: File) {
   const ext = validateUpload(file, KYC_MIME_TYPES, KYC_MAX_BYTES)
   const buffer = Buffer.from(await file.arrayBuffer())
+  assertFileSignature(buffer, ext)
   const key = buildFileKey('kyc', orgId, ext)
   await storage.put(key, buffer, file.type)
 
@@ -105,6 +115,14 @@ export async function uploadKycDoc(orgId: string, actorUserId: string, docType: 
   await db.consultancyOrg.updateMany({
     where: { id: orgId, verificationStatus: 'REJECTED' },
     data: { verificationStatus: 'PENDING', verificationNotes: null },
+  })
+  await db.consultancyOrg.updateMany({
+    where: { id: orgId, verificationStatus: 'VERIFIED' },
+    data: {
+      verificationStatus: 'PENDING',
+      verifiedAt: null,
+      verificationNotes: 'New documents were submitted and need review before the verified badge returns.',
+    },
   })
   await audit({ actorUserId, action: 'org.kyc_uploaded', entityType: 'kyc_document', entityId: doc.id, newValue: { docType } })
   return doc
@@ -166,7 +184,7 @@ export async function inviteTeammate(orgId: string, orgName: string, inviterUser
     subject: `You’re invited to join ${orgName} on BridgeHire`,
     heading: `Join ${orgName} on BridgeHire`,
     bodyLines: [
-      `You’ve been invited to join <b>${orgName}</b> as a ${orgRole === 'OWNER' ? 'co-owner' : 'recruiter'}.`,
+      `You’ve been invited to join ${orgName} as a ${orgRole === 'OWNER' ? 'co-owner' : 'recruiter'}.`,
       'BridgeHire is where verified consultancies run transparent hiring pipelines.',
       'This invite expires in 7 days.',
     ],
@@ -231,7 +249,10 @@ export async function getPublicOrg(slug: string) {
       id: true, name: true, slug: true, description: true, website: true,
       city: true, state: true, verificationStatus: true, verifiedAt: true, createdAt: true,
       jobs: {
-        where: { status: 'OPEN' },
+        where: {
+          status: 'OPEN',
+          OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+        },
         orderBy: { postedAt: 'desc' },
         select: {
           id: true, title: true, locations: true, jobType: true, minExpYears: true, maxExpYears: true,

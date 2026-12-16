@@ -7,6 +7,16 @@
 const BASE = process.env.BASE ?? 'http://localhost:3000'
 const DEV_OTP = process.env.DEV_OTP_CODE ?? '000000'
 
+function assertLocalTarget(base: string) {
+  let host = ''
+  try { host = new URL(base).hostname } catch { host = '' }
+  if (host !== 'localhost' && host !== '127.0.0.1' && host !== '::1') {
+    console.error(`Refusing to run smoke against non-local host "${host || 'unknown'}".`)
+    process.exit(1)
+  }
+}
+assertLocalTarget(BASE)
+
 let pass = 0
 let fail = 0
 const failures: string[] = []
@@ -56,10 +66,10 @@ class Session {
   del = (p: string) => this.req('DELETE', p)
 }
 
-async function loginOtp(s: Session, phone: string) {
-  const r1 = await s.post('/api/auth/otp/request', { phone })
+async function loginOtp(s: Session, email: string) {
+  const r1 = await s.post('/api/auth/otp/request', { email })
   const code = r1.data?.data?.devCode ?? DEV_OTP
-  const r2 = await s.post('/api/auth/otp/verify', { phone, code })
+  const r2 = await s.post('/api/auth/otp/verify', { email, code })
   return r2
 }
 
@@ -83,7 +93,7 @@ async function main() {
   // ── Seeker flow ─────────────────────────────────────────────────────────
   console.log('\nSeeker flow')
   const seeker = new Session()
-  const sLogin = await loginOtp(seeker, '+919100000001') // Arjun
+  const sLogin = await loginOtp(seeker, 'arjun.k@example.com') // Arjun
   check('seeker OTP login', sLogin.status === 200 && sLogin.data?.data?.role === 'SEEKER')
 
   const me = await seeker.get('/api/me')
@@ -126,7 +136,7 @@ async function main() {
   // ── Consultancy flow ────────────────────────────────────────────────────
   console.log('\nConsultancy flow')
   const consult = new Session()
-  const cLogin = await loginOtp(consult, '+919000000010') // Rahul (Apex owner)
+  const cLogin = await loginOtp(consult, 'rahul@apextalent.in') // Rahul (Apex owner)
   check('consultancy OTP login', cLogin.status === 200 && cLogin.data?.data?.role === 'CONSULTANCY')
 
   const org = await consult.get('/api/org')
@@ -188,7 +198,7 @@ async function main() {
   // ── Admin flow ──────────────────────────────────────────────────────────
   console.log('\nAdmin flow')
   const adminS = new Session()
-  const aLogin = await loginOtp(adminS, '+919000000001')
+  const aLogin = await loginOtp(adminS, 'admin@bridgehire.in')
   check('admin OTP login', aLogin.status === 200 && aLogin.data?.data?.role === 'ADMIN')
 
   const stats = await adminS.get('/api/admin/stats')

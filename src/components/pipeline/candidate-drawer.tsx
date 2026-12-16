@@ -10,6 +10,7 @@ import { Sheet, SheetContent } from '@/components/ui/sheet'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Textarea } from '@/components/ui/textarea'
+import { Input } from '@/components/ui/input'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { StatusBadge } from '@/components/brand/status-badge'
@@ -39,6 +40,69 @@ interface CandidateDetail {
   matchDetail: { matchedMust: string[]; matchedGood: string[]; missingMust: string[] }
   events: { id: string; fromStatus: AppStatus | null; toStatus: AppStatus; note: string | null; createdAt: string; actor: { fullName: string | null } | null }[]
   notes: { id: string; body: string; createdAt: string; author: { id: string; fullName: string | null } }[]
+  interview: { scheduledAt: string; mode: string; detail: string | null; note: string | null } | null
+}
+
+function toLocalInput(iso?: string | null) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function InterviewForm({
+  applicationId,
+  interview,
+  onSaved,
+}: {
+  applicationId: string
+  interview: { scheduledAt: string; mode: string; detail: string | null; note: string | null } | null
+  onSaved: () => void
+}) {
+  const [when, setWhen] = useState(toLocalInput(interview?.scheduledAt))
+  const [mode, setMode] = useState(interview?.mode ?? 'VIDEO')
+  const [detail, setDetail] = useState(interview?.detail ?? '')
+  const [note, setNote] = useState(interview?.note ?? '')
+  const [saving, setSaving] = useState(false)
+
+  async function save() {
+    if (!when) { toast.error('Choose a date and time'); return }
+    setSaving(true)
+    try {
+      await api.post(`/api/applications/${applicationId}/interview`, {
+        scheduledAt: new Date(when).toISOString(),
+        mode,
+        detail,
+        note,
+      })
+      toast.success('Interview shared with the candidate')
+      onSaved()
+    } catch (err) {
+      toast.error(err instanceof ApiClientError ? err.message : 'Could not save the interview')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="mt-4 space-y-2 rounded-lg border p-3">
+      <p className="text-sm font-medium">Interview</p>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <Input type="datetime-local" aria-label="Interview date and time" value={when} onChange={(e) => setWhen(e.target.value)} />
+        <select aria-label="Interview mode" className="h-10 rounded-md border bg-background px-3 text-sm" value={mode} onChange={(e) => setMode(e.target.value)}>
+          <option value="VIDEO">Video</option>
+          <option value="PHONE">Phone</option>
+          <option value="IN_PERSON">In person</option>
+        </select>
+      </div>
+      <Input aria-label="Meeting link or address" placeholder="Link or address" value={detail} onChange={(e) => setDetail(e.target.value)} />
+      <Input aria-label="Note for the candidate" placeholder="Note the candidate can see" value={note} onChange={(e) => setNote(e.target.value)} />
+      <Button type="button" size="sm" variant="outline" onClick={save} disabled={saving}>
+        {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save interview'}
+      </Button>
+    </div>
+  )
 }
 
 export function CandidateDrawer({
@@ -151,6 +215,7 @@ export function CandidateDrawer({
                   </Button>
                 )}
               </div>
+              {data && <InterviewForm applicationId={data.id} interview={data.interview} onSaved={refetch} />}
             </div>
 
             {/* Body */}

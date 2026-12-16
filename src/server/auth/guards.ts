@@ -47,15 +47,15 @@ export async function requireOrgMember(): Promise<OrgContext> {
     include: { org: { select: { id: true, name: true, slug: true, verificationStatus: true } } },
   })
   if (!membership) throw new ApiError('NOT_FOUND', 'Set up your consultancy profile to continue.')
+  if (membership.org.verificationStatus === 'SUSPENDED') {
+    throw new ApiError('SUSPENDED', 'This consultancy is suspended. Contact support@bridgehire.in.')
+  }
   return { user, org: membership.org, orgRole: membership.orgRole }
 }
 
 /** Gate for actions that require completed KYC (post jobs, pipeline, talent search). */
 export async function requireVerifiedOrg(): Promise<OrgContext> {
   const ctx = await requireOrgMember()
-  if (ctx.org.verificationStatus === 'SUSPENDED') {
-    throw new ApiError('SUSPENDED', 'This consultancy is suspended. Contact support@bridgehire.in.')
-  }
   if (ctx.org.verificationStatus !== 'VERIFIED') {
     throw new ApiError(
       'NOT_VERIFIED',

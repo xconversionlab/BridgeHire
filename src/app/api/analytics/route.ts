@@ -52,11 +52,13 @@ export const GET = handler(async (req) => {
 
   const applications = trend.reduce((s, t) => s + t.applications, 0)
   const placements = velocityRaw.placements
+  const showRate = applications >= 10
   const totals = {
     applications,
     placements,
     avgTimeToPlace: velocityRaw.avgTimeToJoin,
-    conversionRate: applications > 0 ? Math.round((placements / applications) * 100) : 0,
+    conversionRate: showRate ? Math.round((placements / applications) * 100) : null,
+    rateHiddenReason: showRate ? null : 'Shown after 10 applications so a new consultancy is not judged on a tiny sample.',
   }
 
   const trendOut = trend.map((t) => ({ date: t.label, applications: t.applications, placements: t.placements }))

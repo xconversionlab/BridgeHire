@@ -5,6 +5,7 @@ import { audit } from '../audit'
 import { emitEvent } from '../notify'
 import { computeMatch } from '../matching'
 import { PIPELINE_STAGES, STATUS_META, TERMINAL_STATUSES } from '@/lib/constants'
+import { buildTalentWhere } from '../query-filters'
 import type { z } from 'zod'
 import type { talentSearchSchema } from '@/lib/validation'
 
@@ -149,6 +150,8 @@ export async function getMyApplication(seekerUserId: string, applicationId: stri
       // Seeker-visible history: status changes only, WITHOUT internal notes (PRD §8:
       // notes are consultancy-internal). Rejection reason IS shown per FR transparency.
       events: { orderBy: { createdAt: 'asc' }, select: { id: true, fromStatus: true, toStatus: true, createdAt: true } },
+      interview: { select: { scheduledAt: true, mode: true, detail: true, note: true } },
+      placement: { select: { recruiterConfirmedAt: true, seekerConfirmedAt: true } },
     },
   })
   if (!app) throw ApiError.notFound('Application not found.')
@@ -242,6 +245,7 @@ export async function getCandidateDetail(orgId: string, applicationId: string) {
         },
       },
       job: { select: { id: true, title: true, mustSkills: true, goodSkills: true, minExpYears: true, maxExpYears: true } },
+      interview: { select: { scheduledAt: true, mode: true, detail: true, note: true } },
       events: {
         orderBy: { createdAt: 'asc' },
         include: { actor: { select: { fullName: true } } },
@@ -344,6 +348,21 @@ export async function changeStatus(opts: {
     oldValue: { status: app.status }, newValue: { status: input.status, reason: input.rejectionReason ?? null },
   })
 
+  if (input.status === 'JOINED') {
+    await db.placementConfirmation.upsert({
+      where: { applicationId: app.id },
+      create: {
+        applicationId: app.id,
+        recruiterConfirmedAt: new Date(),
+        recruiterUserId: opts.actorUserId,
+      },
+      update: {
+        recruiterConfirmedAt: new Date(),
+        recruiterUserId: opts.actorUserId,
+      },
+    })
+  }
+
   const updated = await db.application.findUnique({ where: { id: app.id }, select: { id: true, status: true, version: true, updatedAt: true } })
   return { application: updated!, unchanged: false }
 }
@@ -404,33 +423,16 @@ export async function bulkAction(opts: {
 
 export async function talentSearch(orgId: string, params: z.infer<typeof talentSearchSchema>) {
   const skills = params.skills == null ? [] : Array.isArray(params.skills) ? params.skills : [params.skills]
-
-  const appliedToOrg: Prisma.SeekerProfileWhereInput = { applications: { some: { job: { orgId } } } }
-  const inPool: Prisma.SeekerProfileWhereInput = { poolOptIn: true, resumeFileKey: { not: null } }
-  const scope =
-    params.scope === 'applied' ? appliedToOrg : params.scope === 'pool' ? inPool : { OR: [appliedToOrg, inPool] }
-
-  const where: Prisma.SeekerProfileWhereInput = {
-    ...scope,
-    user: { deletedAt: null, isSuspended: false },
-    ...(params.q && {
-      OR: [
-        { user: { fullName: { contains: params.q, mode: 'insensitive' } } },
-        { headline: { contains: params.q, mode: 'insensitive' } },
-        { skills: { hasSome: [params.q] } },
-      ],
-    }),
-    ...(skills.length > 0 && { skills: { hasSome: skills } }),
-    ...(params.expMin != null && { experienceYears: { gte: params.expMin } }),
-    ...(params.expMax != null && { experienceYears: { lte: params.expMax } }),
-    ...(params.location && {
-      OR: [
-        { currentLocation: { contains: params.location, mode: 'insensitive' } },
-        { preferredLocations: { hasSome: [params.location] } },
-      ],
-    }),
-    ...(params.noticeMaxDays != null && { noticePeriodDays: { lte: params.noticeMaxDays } }),
-  }
+  const where = buildTalentWhere({
+    orgId,
+    scope: params.scope,
+    q: params.q,
+    skills,
+    expMin: params.expMin,
+    expMax: params.expMax,
+    location: params.location,
+    noticeMaxDays: params.noticeMaxDays,
+  }) as Prisma.SeekerProfileWhereInput
 
   const [total, profiles] = await Promise.all([
     db.seekerProfile.count({ where }),
@@ -465,7 +467,8 @@ export async function exportApplicationsCsv(orgId: string, jobId?: string): Prom
   })
   const esc = (v: unknown) => {
     const s = v == null ? '' : String(v)
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+    const safe = /^[=+\-@]/.test(s) ? `'${s}` : s
+    return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe
   }
   const header = ['Candidate', 'Email', 'Phone', 'Job', 'Status', 'Match %', 'Experience (yrs)', 'Location', 'Skills', 'Tags', 'Applied on', 'Last update', 'Rejection reason']
   const rows = apps.map((a) =>

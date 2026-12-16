@@ -40,11 +40,14 @@ interface AppDetail {
     org: { name: string; slug: string; city: string | null; state: string | null }
   }
   events: { id: string; fromStatus: AppStatus | null; toStatus: AppStatus; createdAt: string }[]
+  interview: { scheduledAt: string; mode: string; detail: string | null; note: string | null } | null
+  placement: { recruiterConfirmedAt: string | null; seekerConfirmedAt: string | null } | null
 }
 
 export default function ApplicationDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
   const router = useRouter()
+  const [confirming, setConfirming] = useState(false)
   const [withdrawing, setWithdrawing] = useState(false)
   const [reason, setReason] = useState('')
 
@@ -53,6 +56,19 @@ export default function ApplicationDetailPage({ params }: { params: Promise<{ id
     queryFn: () => api.get<AppDetail>(`/api/applications/${id}`),
     retry: false,
   })
+
+  async function confirmJoined() {
+    setConfirming(true)
+    try {
+      await api.post(`/api/applications/${id}/placement`)
+      toast.success('Placement confirmed')
+      refetch()
+    } catch (err) {
+      toast.error(err instanceof ApiClientError ? err.message : 'Could not confirm')
+    } finally {
+      setConfirming(false)
+    }
+  }
 
   async function withdraw() {
     setWithdrawing(true)
@@ -115,6 +131,27 @@ export default function ApplicationDetailPage({ params }: { params: Promise<{ id
             <p className="mb-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Your journey</p>
             <StageTrack status={data.status} size="lg" />
             <p className="mt-4 text-sm text-muted-foreground">{STATUS_META[data.status].seekerHint}</p>
+            {data.interview && (
+              <div className="mt-4 rounded-lg border bg-white p-3 text-sm">
+                <p className="font-medium text-foreground">Interview</p>
+                <p className="mt-1 text-muted-foreground">
+                  {formatDateTime(data.interview.scheduledAt)} · {data.interview.mode === 'IN_PERSON' ? 'In person' : data.interview.mode === 'PHONE' ? 'Phone' : 'Video'}
+                  {data.interview.detail ? ` · ${data.interview.detail}` : ''}
+                </p>
+                {data.interview.note && <p className="mt-1 text-muted-foreground">{data.interview.note}</p>}
+              </div>
+            )}
+            {data.status === 'JOINED' && data.placement && !data.placement.seekerConfirmedAt && (
+              <div className="mt-4 flex flex-col gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-sm text-emerald-900">The consultancy recorded that you joined. Confirm only if that is true.</p>
+                <Button size="sm" onClick={confirmJoined} disabled={confirming}>
+                  {confirming ? <Loader2 className="h-4 w-4 animate-spin" /> : 'I joined'}
+                </Button>
+              </div>
+            )}
+            {data.placement?.seekerConfirmedAt && (
+              <p className="mt-4 text-sm font-medium text-emerald-700">You confirmed this placement.</p>
+            )}
           </div>
 
           <div className="mt-4 flex items-center gap-3">

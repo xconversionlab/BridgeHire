@@ -12,11 +12,6 @@ const envSchema = z.object({
   /** base64-encoded 32-byte key for AES-256-GCM field encryption */
   APP_ENCRYPTION_KEY: z.string().min(16),
 
-  SMS_DRIVER: z.enum(['console', 'msg91']).default('console'),
-  MSG91_AUTH_KEY: z.string().optional(),
-  MSG91_TEMPLATE_ID: z.string().optional(),
-  MSG91_SENDER_ID: z.string().optional(),
-
   EMAIL_DRIVER: z.enum(['console', 'resend']).default('console'),
   RESEND_API_KEY: z.string().optional(),
   EMAIL_FROM: z.string().default('BridgeHire <notifications@bridgehire.in>'),
@@ -32,7 +27,7 @@ const envSchema = z.object({
   /** Optional LLM-assisted resume parsing (PRD §17 allows rule-based or lightweight LLM). */
   ANTHROPIC_API_KEY: z.string().optional(),
 
-  /** Dev/demo convenience: accept DEV_OTP_CODE for any phone when console SMS driver is used. */
+  /** Dev/demo convenience: accept DEV_OTP_CODE when console email driver is used. */
   ALLOW_DEV_OTP: z
     .string()
     .optional()
@@ -48,3 +43,29 @@ if (!parsed.success) {
 
 export const env = parsed.data
 export const isProd = env.NODE_ENV === 'production'
+
+// A universal development OTP would bypass email ownership verification.
+// Fail closed rather than relying on deployment operators to remember this flag.
+if (isProd && env.ALLOW_DEV_OTP) {
+  throw new Error('ALLOW_DEV_OTP must be disabled in production')
+}
+
+const PLACEHOLDER_SECRETS = new Set([
+  'CHANGE_ME_openssl_rand_base64_32',
+  'changeme',
+  'secret',
+  'password',
+])
+
+if (isProd) {
+  if (PLACEHOLDER_SECRETS.has(env.SESSION_SECRET) || env.SESSION_SECRET.length < 32) {
+    throw new Error('SESSION_SECRET must be a unique value of at least 32 characters in production')
+  }
+  const keyBytes = Buffer.from(env.APP_ENCRYPTION_KEY, 'base64')
+  if (PLACEHOLDER_SECRETS.has(env.APP_ENCRYPTION_KEY) || keyBytes.length !== 32) {
+    throw new Error('APP_ENCRYPTION_KEY must be a fresh base64-encoded 32-byte key in production')
+  }
+  if (env.EMAIL_DRIVER !== 'resend' || !env.RESEND_API_KEY) {
+    throw new Error('Production email requires EMAIL_DRIVER=resend and RESEND_API_KEY')
+  }
+}

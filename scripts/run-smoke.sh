@@ -10,17 +10,20 @@ sleep 1
 echo "▶ reseeding…"
 node_modules/.bin/tsx prisma/seed.ts >/dev/null 2>&1 || { echo "✗ seed failed"; exit 1; }
 
-# Kill any stale server
-pkill -9 -f "next start" >/dev/null 2>&1 || true
-sleep 1
+# Kill only a previous smoke server, never every Next process on the machine.
+if [ -f /tmp/bh-smoke.pid ]; then
+  kill -9 "$(cat /tmp/bh-smoke.pid)" >/dev/null 2>&1 || true
+  rm -f /tmp/bh-smoke.pid
+fi
 
 echo "▶ starting server…"
 env PORT=3100 node node_modules/next/dist/bin/next start > /tmp/bh-server.log 2>&1 &
 SERVER_PID=$!
+echo "$SERVER_PID" > /tmp/bh-smoke.pid
 
 cleanup() {
   kill -9 "$SERVER_PID" >/dev/null 2>&1 || true
-  pkill -9 -f "next start" >/dev/null 2>&1 || true
+  rm -f /tmp/bh-smoke.pid
 }
 trap cleanup EXIT
 

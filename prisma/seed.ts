@@ -48,6 +48,21 @@ const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000)
 const pick = <T>(arr: T[], i: number) => arr[i % arr.length]!
 const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')
 
+function assertDisposableDatabase() {
+  const raw = process.env.DATABASE_URL ?? ''
+  let host = ''
+  try {
+    host = new URL(raw).hostname
+  } catch {
+    host = ''
+  }
+  const local = host === 'localhost' || host === '127.0.0.1' || host === '::1'
+  if (!local) {
+    console.error(`Refusing to wipe the database at "${host || 'unknown'}". Seed only runs against localhost.`)
+    process.exit(1)
+  }
+}
+
 async function writeResumeFile(key: string, name: string, content: string) {
   const full = path.join(STORAGE_DIR, key)
   await mkdir(path.dirname(full), { recursive: true })
@@ -59,6 +74,7 @@ async function writeResumeFile(key: string, name: string, content: string) {
 const defaultPrefs = {}
 
 async function main() {
+  assertDisposableDatabase()
   console.log('🌱 Seeding BridgeHire…')
   const pwHash = await bcrypt.hash(SEED_PASSWORD, 12)
 
@@ -69,6 +85,9 @@ async function main() {
     db.notification.deleteMany(),
     db.applicationNote.deleteMany(),
     db.applicationEvent.deleteMany(),
+    db.interview.deleteMany(),
+    db.placementConfirmation.deleteMany(),
+    db.savedJob.deleteMany(),
     db.application.deleteMany(),
     db.jobFlag.deleteMany(),
     db.job.deleteMany(),
