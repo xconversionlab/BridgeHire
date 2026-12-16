@@ -51,34 +51,40 @@ Six more seekers live in `prisma/seed.ts`.
 
 ## What's inside
 
-- **Seeker app** — resume upload + parse → editable profile with strength meter, verified-only job search with skill/location/salary filters and match scores, one-tap apply with duplicate prevention, **live journey view (StageTrack)** per application, withdraw, notification prefs, talent-pool opt-in, DPDP data export & account deletion.
-- **Consultancy app** — KYC upload → admin verification gate, job posting (draft/open/close/filled), **drag-and-drop kanban pipeline** with optimistic concurrency & undo, candidate drawer (profile, match breakdown, resume, private notes, tags, history), triage inbox, talent search (applicants + opt-in pool), analytics (funnel, stage velocity, trends, rejection breakdown, recruiter activity), CSV export, team invites (owner/recruiter roles).
-- **Admin app** — verification queue with decrypted-identifier review + KYC document viewing, platform stats, user search & suspension, flagged-job moderation, audit-log browser.
-- **Cross-cutting** — role-based access control, tenant isolation on every org query, immutable stage-event history, in-app (30s polling) + email notifications with per-type prefs, audit logging of sensitive actions, AES-256-GCM encryption of KYC identifiers, rate limiting, security headers/CSP.
+- **Seeker app** — resume upload + parse → editable profile with strength meter, verified-only job search with skill/location/salary filters and match scores, one-tap apply with duplicate prevention, saved jobs, **live journey view (StageTrack)** per application, interview details, placement confirmation, withdraw, notification prefs, talent-pool opt-in, optional password, DPDP data export & account deletion.
+- **Consultancy app** — KYC upload → admin verification gate (identity changes return a verified firm to review), job posting with a draft description and same-org duplicate blocking, **drag-and-drop kanban pipeline** with optimistic concurrency & undo, candidate drawer (profile, match breakdown, resume, private notes, tags, interview, history), triage inbox, talent search (applicants + opt-in pool only), stale-application reminders, analytics that hide conversion rate until there are 10 applications, CSV export, team invites (owner/recruiter roles).
+- **Admin app** — verification queue with decrypted-identifier review, approval, rejection and suspension, platform stats, user search & suspension, job moderation, flagged-job review, subscription plan copy (billing stays off), audit-log browser.
+- **Cross-cutting** — email OTP is the only way to create an account; password is optional and recoverable; role-based access control; tenant isolation on every org query; suspended consultancies cannot operate; immutable stage-event history; in-app + email notifications; audit logging; AES-256-GCM encryption of KYC identifiers; upload magic-byte checks; rate limiting; security headers/CSP.
 
 ## Verification story
 
-- `npm run typecheck` — strict TypeScript, clean.
-- `npm run build` — production build, clean (62 routes).
-- `npm test` — 29 unit tests over matching, completeness, crypto, rate limiting, and validation rules.
-- `npm run smoke` — reseeds, boots the production server, and runs a 39-assertion HTTP end-to-end suite: email OTP login for all three roles, search → apply → duplicate-409, pipeline stage moves with `STALE_UPDATE` conflict handling, rejection-reason enforcement, notes, analytics, talent search, team, job creation, admin verification with **decrypted** KYC review, audit logs, flags, and authorization boundaries.
+Checked on this revision:
 
-See `BUILD_STATUS.md` for the honest line between what's machine-verified and what still needs human eyes.
+- `npm run typecheck` — strict TypeScript, clean.
+- `npm run build` — Next.js 15.5.20 production build, clean (102 routes in the build manifest). The build runs with `NODE_ENV=production`, so the process must already have a real `SESSION_SECRET` (32+ characters), a 32-byte `APP_ENCRYPTION_KEY`, `EMAIL_DRIVER=resend` and `RESEND_API_KEY`. Missing or placeholder values fail the build on purpose.
+- `npm test` — 40 vitest tests: matching, completeness, crypto, rate limiting, validation, query-filter composition, duplicate detection, file signatures, journey mapping, and the deterministic job-description draft.
+
+`npm run smoke` was **not** re-run for this revision. It needs a local Postgres, reseeds that database, and boots `next start`. Do not treat an older smoke result as coverage of these changes.
+
+See `BUILD_STATUS.md` for what is still unverified.
 
 ## Deployment (Vercel + Neon/Supabase)
 
 1. Create a Postgres database (Neon, Supabase, RDS…). Grab the connection string.
 2. Push this repo to GitHub → import into Vercel.
-3. Set env vars from `.env.example`. **Production must-dos:**
-   - Fresh `SESSION_SECRET` and `APP_ENCRYPTION_KEY` (`openssl rand -base64 32` each)
-   - `ALLOW_DEV_OTP=false`
-   - `EMAIL_DRIVER=resend` (+ `RESEND_API_KEY` and a verified sender/domain)
-   - `STORAGE_DRIVER=s3` (+ bucket credentials — Cloudflare R2 works via `S3_ENDPOINT`)
+3. Set env vars from `.env.example`. Production boot refuses to start unless all of these hold:
+   - `DATABASE_URL`
+   - `SESSION_SECRET` — unique, at least 32 characters, not the example placeholder
+   - `APP_ENCRYPTION_KEY` — `openssl rand -base64 32`, decoded length exactly 32 bytes
+   - `EMAIL_DRIVER=resend` and a real `RESEND_API_KEY`
+   - `EMAIL_FROM` on a domain verified in Resend
    - `APP_URL=https://yourdomain`
+   - `ALLOW_DEV_OTP` unset or `false` (any `true` value aborts production)
+   - `STORAGE_DRIVER=s3` plus bucket credentials when you leave the local disk driver
 4. Run migrations once against prod: `DATABASE_URL=... npx prisma migrate deploy`
-5. (Optional) seed a first admin by running a trimmed seed, or insert a `users` row with `role='ADMIN'` directly.
+5. Create the first admin directly in the database. `npm run db:seed` deletes every row and only runs when `DATABASE_URL` points at `localhost` / `127.0.0.1` / `::1`.
 
-Vercel's build command is just `npm run build`; `prisma generate` runs automatically via `postinstall`-free schema config (the client uses the WASM query compiler — no native engine download needed at runtime).
+Vercel's build command is `npm run build`. `prisma generate` must run before it (the client uses the WASM query compiler — no native engine download needed at runtime). The same production secrets required at boot are required at build time, because environment validation runs when server modules load.
 
 ## Project layout
 
