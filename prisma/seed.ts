@@ -10,7 +10,7 @@
  * All phone accounts accept the dev OTP (default 000000). Password accounts
  * use SEED_PASSWORD (default Bridge@123).
  */
-import { PrismaClient, type ApplicationStatus } from '@prisma/client'
+import { PrismaClient, NotificationType, type ApplicationStatus } from '@prisma/client'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { config } from 'dotenv'
 import bcrypt from 'bcryptjs'
@@ -25,7 +25,7 @@ const adapter = new PrismaPg({ connectionString })
 const db = new PrismaClient({ adapter })
 
 const SEED_PASSWORD = process.env.SEED_PASSWORD ?? 'Bridge@123'
-const STORAGE_DIR = process.env.LOCAL_STORAGE_DIR ?? path.join(process.cwd(), '.storage')
+const STORAGE_DIR = process.env.LOCAL_STORAGE_DIR ?? path.join(process.cwd(), '.data/uploads')
 
 // ── crypto (exact mirror of src/server/crypto.ts encryptField) ───────────────
 function encKey(): Buffer {
@@ -70,8 +70,10 @@ async function writeResumeFile(key: string, name: string, content: string) {
   return name
 }
 
-// Minimal notification-pref default so seeded users behave like real ones.
-const defaultPrefs = {}
+// Seeded addresses are fictional/unauthorized recipients. Keep in-app events
+// enabled but explicitly disable every email notification, including in a
+// production-shaped local smoke run. This does not change live-account defaults.
+const defaultPrefs = Object.fromEntries(Object.values(NotificationType).map((type) => [type, { inApp: true, email: false }]))
 
 async function main() {
   assertDisposableDatabase()

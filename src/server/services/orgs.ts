@@ -132,7 +132,13 @@ export async function deleteKycDoc(orgId: string, actorUserId: string, docId: st
   const doc = await db.kycDocument.findFirst({ where: { id: docId, orgId } })
   if (!doc) throw ApiError.notFound()
   await storage.delete(doc.fileKey)
-  await db.kycDocument.delete({ where: { id: docId } })
+  await db.$transaction([
+    db.kycDocument.delete({ where: { id: docId } }),
+    db.consultancyOrg.updateMany({
+      where: { id: orgId, verificationStatus: 'VERIFIED' },
+      data: { verificationStatus: 'PENDING', verifiedAt: null, verificationNotes: 'Verification documents changed and need review.' },
+    }),
+  ])
   await audit({ actorUserId, action: 'org.kyc_deleted', entityType: 'kyc_document', entityId: docId })
 }
 

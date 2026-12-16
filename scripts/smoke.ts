@@ -5,7 +5,7 @@
  * Run:  BASE=http://localhost:3000 tsx scripts/smoke.ts
  */
 const BASE = process.env.BASE ?? 'http://localhost:3000'
-const DEV_OTP = process.env.DEV_OTP_CODE ?? '000000'
+const SEED_PASSWORD = process.env.SEED_PASSWORD ?? 'Bridge@123'
 
 function assertLocalTarget(base: string) {
   let host = ''
@@ -66,11 +66,10 @@ class Session {
   del = (p: string) => this.req('DELETE', p)
 }
 
-async function loginOtp(s: Session, email: string) {
-  const r1 = await s.post('/api/auth/otp/request', { email })
-  const code = r1.data?.data?.devCode ?? DEV_OTP
-  const r2 = await s.post('/api/auth/otp/verify', { email, code })
-  return r2
+// Production prohibits the universal OTP. Use only the existing seeded, verified
+// accounts for this offline HTTP suite; live email delivery is a separate check.
+async function loginSeeded(s: Session, email: string) {
+  return s.post('/api/auth/login', { email, password: SEED_PASSWORD })
 }
 
 async function main() {
@@ -82,6 +81,10 @@ async function main() {
   check('health endpoint ok', health.status === 200 && health.data?.data?.status === 'healthy')
 
   const anon = new Session()
+  const forbiddenOtp = await anon.post('/api/auth/otp/verify', { email: 'arjun.k@example.com', code: '000000' })
+  check('production rejects universal OTP', forbiddenOtp.status >= 400)
+  const legacyRegister = await anon.post('/api/auth/register', {})
+  check('legacy registration rejected', legacyRegister.status === 400)
   const publicJobs = await anon.get('/api/jobs?sort=recent')
   check('public job search returns jobs', publicJobs.status === 200 && Array.isArray(publicJobs.data?.data?.jobs) && publicJobs.data.data.jobs.length > 0, `got ${publicJobs.data?.data?.jobs?.length}`)
   const firstJob = publicJobs.data?.data?.jobs?.[0]
@@ -93,8 +96,8 @@ async function main() {
   // ── Seeker flow ─────────────────────────────────────────────────────────
   console.log('\nSeeker flow')
   const seeker = new Session()
-  const sLogin = await loginOtp(seeker, 'arjun.k@example.com') // Arjun
-  check('seeker OTP login', sLogin.status === 200 && sLogin.data?.data?.role === 'SEEKER')
+  const sLogin = await loginSeeded(seeker, 'arjun.k@example.com') // Arjun
+  check('seeker seeded password login', sLogin.status === 200 && sLogin.data?.data?.role === 'SEEKER')
 
   const me = await seeker.get('/api/me')
   check('seeker /me returns profile', me.status === 200 && me.data?.data?.user?.role === 'SEEKER')
@@ -136,11 +139,12 @@ async function main() {
   // ── Consultancy flow ────────────────────────────────────────────────────
   console.log('\nConsultancy flow')
   const consult = new Session()
-  const cLogin = await loginOtp(consult, 'rahul@apextalent.in') // Rahul (Apex owner)
-  check('consultancy OTP login', cLogin.status === 200 && cLogin.data?.data?.role === 'CONSULTANCY')
+  const cLogin = await loginSeeded(consult, 'rahul@apextalent.in') // Rahul (Apex owner)
+  check('consultancy seeded password login', cLogin.status === 200 && cLogin.data?.data?.role === 'CONSULTANCY')
 
   const org = await consult.get('/api/org')
   check('org is verified', org.status === 200 && org.data?.data?.verificationStatus === 'VERIFIED')
+  check('org owner role matches settings contract', org.data?.data?.myRole === 'OWNER')
 
   const orgJobs = await consult.get('/api/org/jobs')
   check('consultancy sees own jobs', orgJobs.status === 200 && Array.isArray(orgJobs.data?.data) && orgJobs.data.data.length > 0)
@@ -198,8 +202,8 @@ async function main() {
   // ── Admin flow ──────────────────────────────────────────────────────────
   console.log('\nAdmin flow')
   const adminS = new Session()
-  const aLogin = await loginOtp(adminS, 'admin@bridgehire.in')
-  check('admin OTP login', aLogin.status === 200 && aLogin.data?.data?.role === 'ADMIN')
+  const aLogin = await loginSeeded(adminS, 'admin@bridgehire.in')
+  check('admin seeded password login', aLogin.status === 200 && aLogin.data?.data?.role === 'ADMIN')
 
   const stats = await adminS.get('/api/admin/stats')
   check('admin platform stats load', stats.status === 200 && typeof stats.data?.data?.users?.total === 'number')
@@ -226,6 +230,61 @@ async function main() {
 
   const flags = await adminS.get('/api/admin/flags?status=OPEN')
   check('admin flags list loads', flags.status === 200 && Array.isArray(flags.data?.data))
+
+  // Trust journey: use the consultancy just approved, a newly posted job, and
+  // the same candidate throughout. No live email delivery is asserted here.
+  console.log('\nPlacement and isolation journey')
+  const pending = new Session()
+  const otherSeeker = new Session()
+  check('newly verified owner login', (await loginSeeded(pending, 'vikram@northstar.in')).status === 200)
+  check('other seeker login', (await loginSeeded(otherSeeker, 'divya.s@example.com')).status === 200)
+  const jobInput = {
+    title: 'Audit Journey Engineer', description: 'A local audit job to verify the complete placement and isolation journey.',
+    mustSkills: ['React'], goodSkills: ['TypeScript'], minExpYears: 1, maxExpYears: 5,
+    jobType: 'FULL_TIME', locations: ['Remote'], salaryDisclosed: false, status: 'OPEN',
+  }
+  const posted = await pending.post('/api/jobs', jobInput)
+  const jobId = posted.data?.data?.id
+  check('approved consultancy posts job', posted.status === 201 && !!jobId, `status ${posted.status}`)
+  if (jobId) {
+    check('same-org duplicate blocked', (await pending.post('/api/jobs', jobInput)).status === 409)
+    check('save job', (await seeker.post('/api/saved-jobs', { jobId })).status === 200)
+    check('saved job visible only to owner', (await seeker.get('/api/saved-jobs')).data?.data?.some((r: any) => r.job.id === jobId) && !(await otherSeeker.get('/api/saved-jobs')).data?.data?.some((r: any) => r.job.id === jobId))
+    const apply = await seeker.post('/api/applications', { jobId })
+    const id = apply.data?.data?.id
+    check('candidate applies to newly verified org', apply.status === 201 && !!id, `status ${apply.status}`)
+    if (id) {
+      check('other seeker cannot see application', (await otherSeeker.get(`/api/applications/${id}`)).status === 404)
+      check('other org cannot access candidate', (await consult.get(`/api/pipeline/candidates/${id}`)).status === 404)
+      check('other org cannot move candidate', (await consult.patch(`/api/applications/${id}/status`, { status: 'JOINED' })).status === 404)
+      check('candidate cannot confirm before joined', (await seeker.post(`/api/applications/${id}/placement`)).status === 400)
+      const move = async (status: string) => {
+        const r = await pending.patch(`/api/applications/${id}/status`, { status })
+        check(`move to ${status}`, r.status === 200 && r.data?.data?.application?.status === status, `status ${r.status}`)
+      }
+      await move('SHORTLISTED')
+      const interview = await pending.post(`/api/applications/${id}/interview`, { scheduledAt: new Date(Date.now() + 86400000).toISOString(), mode: 'VIDEO', detail: 'Local audit interview' })
+      check('interview scheduled', interview.status === 200)
+      await move('INTERVIEWED')
+      await move('OFFER_EXTENDED')
+      await move('OFFER_ACCEPTED')
+      await pending.patch(`/api/applications/${id}/tags`, { tags: ['internal-only'] })
+      await pending.post(`/api/applications/${id}/notes`, { body: 'internal-only note' })
+      await move('JOINED')
+      const before = await seeker.get(`/api/applications/${id}`)
+      check('joined requires candidate confirmation', !!before.data?.data?.placement?.recruiterConfirmedAt && !before.data?.data?.placement?.seekerConfirmedAt)
+      check('private tags and notes absent from seeker detail', !('tags' in (before.data?.data ?? {})) && !('notes' in (before.data?.data ?? {})))
+      check('other seeker cannot confirm placement', (await otherSeeker.post(`/api/applications/${id}/placement`)).status === 404)
+      const confirm = await seeker.post(`/api/applications/${id}/placement`)
+      check('candidate confirms placement', confirm.status === 200 && !!confirm.data?.data?.seekerConfirmedAt)
+      const stats = await pending.get(`/api/analytics?jobId=${jobId}`)
+      check('conversion hidden below ten applications', stats.status === 200 && stats.data?.data?.totals?.conversionRate === null)
+    }
+    const gst = await pending.patch('/api/org', { gstNumber: '33ABCDE1234F1Z5' })
+    check('GST change returns verified consultancy to pending', gst.status === 200 && gst.data?.data?.verificationStatus === 'PENDING' && !('gstNumberEnc' in (gst.data?.data ?? {})))
+    check('pending consultancy cannot post', (await pending.post('/api/jobs', { ...jobInput, title: 'Blocked pending job' })).status >= 400)
+    check('pending consultancy job no longer public', (await anon.get(`/api/jobs/${jobId}`)).status === 404)
+  }
 
   // ── Authorization checks ────────────────────────────────────────────────
   console.log('\nAuthorization')

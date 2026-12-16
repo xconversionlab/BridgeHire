@@ -74,7 +74,7 @@ const localDriver: StorageDriver = {
 }
 
 function s3Url(key: string): string {
-  const endpoint = env.S3_ENDPOINT ?? `https://s3.${env.S3_REGION}.amazonaws.com`
+  const endpoint = env.S3_ENDPOINT || `https://s3.${env.S3_REGION}.amazonaws.com`
   return `${endpoint.replace(/\/$/, '')}/${env.S3_BUCKET}/${key}`
 }
 

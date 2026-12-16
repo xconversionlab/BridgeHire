@@ -58,15 +58,9 @@ Six more seekers live in `prisma/seed.ts`.
 
 ## Verification story
 
-Checked on this revision:
+See `BUILD_STATUS.md` for the exact commands, exit codes, local smoke coverage, and outstanding production checks. The smoke runner uses verified seeded password accounts without disabling production OTP safety. No real email or S3 delivery is implied by a passing smoke run.
 
-- `npm run typecheck` — strict TypeScript, clean.
-- `npm run build` — Next.js 15.5.20 production build, clean (102 routes in the build manifest). The build runs with `NODE_ENV=production`, so the process must already have a real `SESSION_SECRET` (32+ characters), a 32-byte `APP_ENCRYPTION_KEY`, `EMAIL_DRIVER=resend` and `RESEND_API_KEY`. Missing or placeholder values fail the build on purpose.
-- `npm test` — 40 vitest tests: matching, completeness, crypto, rate limiting, validation, query-filter composition, duplicate detection, file signatures, journey mapping, and the deterministic job-description draft.
-
-`npm run smoke` was **not** re-run for this revision. It needs a local Postgres, reseeds that database, and boots `next start`. Do not treat an older smoke result as coverage of these changes.
-
-See `BUILD_STATUS.md` for what is still unverified.
+Rate limits are in-memory per instance; BridgeHire does not have Redis or shared rate-limit enforcement.
 
 ## Deployment (Vercel + Neon/Supabase)
 
@@ -80,7 +74,7 @@ See `BUILD_STATUS.md` for what is still unverified.
    - `EMAIL_FROM` on a domain verified in Resend
    - `APP_URL=https://yourdomain`
    - `ALLOW_DEV_OTP` unset or `false` (any `true` value aborts production)
-   - `STORAGE_DRIVER=s3` plus bucket credentials when you leave the local disk driver
+   - `STORAGE_DRIVER=s3` plus `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`. `S3_ENDPOINT` is required for R2; omit it for AWS S3. Vercel cannot use the local disk driver.
 4. Run migrations once against prod: `DATABASE_URL=... npx prisma migrate deploy`
 5. Create the first admin directly in the database. `npm run db:seed` deletes every row and only runs when `DATABASE_URL` points at `localhost` / `127.0.0.1` / `::1`.
 

@@ -161,6 +161,20 @@ function VerificationTab({ org, onChange }: { org: OrgResp; onChange: () => void
   }[org.verificationStatus]
   const Icon = statusConfig.icon
   const canManage = org.myRole === 'OWNER'
+  const [gst, setGst] = useState('')
+  const [savingGst, setSavingGst] = useState(false)
+  async function updateGst(e: React.FormEvent) {
+    e.preventDefault()
+    setSavingGst(true)
+    try {
+      await api.patch('/api/org', { gstNumber: gst.trim().toUpperCase() })
+      setGst('')
+      toast.success('GST updated', { description: 'Your verification will be reviewed again.' })
+      onChange()
+    } catch (err) {
+      toast.error(err instanceof ApiClientError ? err.message : 'Could not update GST')
+    } finally { setSavingGst(false) }
+  }
 
   return (
     <div className="space-y-6">
@@ -194,6 +208,14 @@ function VerificationTab({ org, onChange }: { org: OrgResp; onChange: () => void
                 </div>
               )}
             </div>
+          )}
+          {canManage && (
+            <form onSubmit={updateGst} className="mt-4 space-y-2 border-t pt-4">
+              <Label htmlFor="new-gst">Update GST number</Label>
+              <Input id="new-gst" value={gst} onChange={(e) => setGst(e.target.value.toUpperCase())} placeholder="15-character GSTIN" minLength={15} maxLength={15} pattern="[0-9]{2}[A-Z0-9]{13}" required />
+              <p className="text-xs text-muted-foreground">Changing your GST returns a verified consultancy to pending review and temporarily stops job postings.</p>
+              <Button type="submit" size="sm" disabled={savingGst || gst.length !== 15}>{savingGst ? 'Saving…' : 'Update GST'}</Button>
+            </form>
           )}
         </CardContent>
       </Card>

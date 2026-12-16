@@ -1,42 +1,46 @@
-# BUILD STATUS — honest verification ledger
+# BUILD STATUS — deployment audit (2026-12-17)
 
-Principle: **built ≠ eyes-verified.** This file states exactly what was
-machine-verified for the trust-layer revision and what was not.
+Base: `product/trusted-marketplace` at `f9ac59f11f3bea93abd6e795c328e6d9f7e35ff0`.
+Audit branch: `audit/deploy-readiness-20261217`. No main merge or force-push.
 
-## Machine-verified on this revision
+**Not a production sign-off.** Local verification uses a disposable PostgreSQL 16.16 database at 127.0.0.1:55432 and local disk storage only. Production build/runtime configuration used fresh local session and encryption keys, `EMAIL_DRIVER=resend`, `ALLOW_DEV_OTP=false`, and a deliberately non-live Resend credential for environment validation only. No delivery was claimed. Earlier production-shaped smoke actions could attempt outbound notification emails using seeded addresses; the browser execution safety review stopped further work. The seed now explicitly disables email notifications for every seeded user while preserving in-app events. Live-account behavior is unchanged. No production/shared database was accessed.
 
-| Check | Result |
-|---|---|
-| `tsc --noEmit` (strict) | clean, exit 0 |
-| `next build` (Next.js 15.5.20, `NODE_ENV=production`) | clean, exit 0, 102 routes in the build manifest |
-| Unit tests (vitest) | **40/40 pass** — previous 31, plus query-filter composition, duplicate detection, PDF signature, journey index, deterministic job draft |
+## Executed checks
 
-Production build was given a non-placeholder `SESSION_SECRET` (32+ chars), a base64 32-byte `APP_ENCRYPTION_KEY`, `EMAIL_DRIVER=resend` and a `RESEND_API_KEY`. Those are required because `src/server/env.ts` validates at import. No email was sent.
+| Command | Exit | Evidence |
+|---|---:|---|
+| `npm ci` | 0 | dependencies installed |
+| `npx prisma generate` | 0 | Prisma 6.19.3 client generated |
+| `npm test` | 0 | 40/40 Vitest assertions |
+| `npm run typecheck` | 0 | strict TypeScript |
+| `npm run build` | 0 | Next.js 15.5.20 production build |
+| `npx prisma migrate deploy` | 0 | all three migrations applied to empty local DB: init, `20260929190000_email_otp`, `20261217000000_trust_layer` |
+| `npm run db:seed` | 0 | local only; 3 consultancies, 8 seekers, 10 jobs, 29 applications, admin |
+| `npm run smoke` | 0 | 67 assertions, 0 failed against final `next start` build: role login, health, admin verification, job posting/duplicate blocking, saved-job isolation, application, shortlist, interview, offer, joined, dual placement confirmation, GST back to pending, tenant and admin authorization, production universal OTP rejection; conversion hidden below 10 applications |
 
-## Not re-run on this revision
+### Earlier attempts and remediation
 
-| Check | Why |
-|---|---|
-| `prisma migrate deploy` | No PostgreSQL server in the environment that produced this revision |
-| `npm run db:seed` | Same. The script now refuses any `DATABASE_URL` that is not localhost |
-| `npm run smoke` | Needs Postgres, a reseed, and `next start`. An older 39-assertion run does **not** cover this revision |
-| Browser rendering, drag-and-drop, mobile layout, real resume upload | Not exercised in a browser |
-| Resend delivery, S3, Anthropic resume parsing | Code paths exist; no live credential was called |
+- `npx prisma migrate deploy`, exit 1: P1001 could not reach localhost because the local database process was not reachable across execution sessions. Re-ran with database and client in the same process environment, exit 0.
+- `npm run db:seed`, exit 1: `listen EPERM ... /tmp/tsx-1000/...pipe` (tsx CLI IPC restricted); `node --import tsx` preserves execution without that IPC listener. Re-ran, exit 0.
+- `npm run smoke`, exit 1: `next start` exited with `uv_interface_addresses` error, so no HTTP assertions ran. Bound the smoke server explicitly to loopback and checked HTTP health status; re-ran, exit 0.
+- The old smoke script relied on universal dev OTP, which is invalid for a production build. The audit changed it to seeded password accounts and checks that production rejects the universal OTP and disabled legacy registration. No live registration, OTP delivery, or password-reset delivery is inferred.
 
-## Not eyes-verified (needs a human in a browser)
+## Browser coverage
 
-- Visual rendering of every page, including StageTrack, the kanban, and the new admin Jobs and Plans screens.
-- Drag-and-drop feel. The status API is what the board calls; the gesture itself is untested.
-- Multipart resume and KYC uploads from a browser. Magic-byte checks are unit-tested for a PDF header only.
-- Mobile bottom navigation and sheets at a phone width.
-- A real OTP, password-reset, interview, and status email through Resend.
-- The S3 driver against a real bucket.
+A real headless Chromium/Playwright browser was launched. At 1280px, registration page rendered and the seeded admin signed in through the email/password UI. The run was blocked by execution safety review before further results were available (risk of incidental outbound email to seeded recipient addresses). No completed desktop journey or 390px pass is claimed. The initial Chromium wrapper launch also failed (`/usr/lib/chromium/chromium: not found`, process exit 127); an isolated Chromium binary launched successfully afterward.
 
-## Suggested first-run checklist
+## Not verified / external blockers
 
-1. Apply `prisma/migrations`, including `20261217000000_trust_layer`, against a disposable database.
-2. Seed only against localhost. Sign in as each seeded role with the email code.
-3. Post a job, apply, move the candidate through the pipeline, schedule an interview, record Joined, and confirm the placement as the candidate.
-4. Save a job and confirm it appears on the seeker home.
-5. Change a verified consultancy’s GST and confirm it returns to pending.
-6. Send one real OTP and one password-reset email from staging.
+- Real Resend OTP request, delivery, new-account registration through received code, password-reset delivery and consumption: no live Resend credential/verified sender available. No simulated email, no production OTP bypass.
+- Real S3/R2 multipart upload and authorized download: no real bucket/credentials available. Local seed files are not proof of object storage.
+- Production deployment, production DB migrations, first admin bootstrap and actual environment setup: not performed.
+- Rate limits are in-memory per instance; Redis is not present. Vercel requires S3, not local disk.
+
+## Human deployment checklist
+
+1. Verify sending domain in Resend and provide API key/sender. Test received OTP and reset emails with actual inboxes.
+2. Provision private S3/R2 bucket and scoped credentials; test real upload/download and access denial for unrelated accounts.
+3. Set Vercel variables from `.env.example`: `NODE_ENV=production` (provided by Next/Vercel), `DATABASE_URL`, `APP_URL`, `SESSION_SECRET`, `APP_ENCRYPTION_KEY`, `EMAIL_DRIVER=resend`, `RESEND_API_KEY`, `EMAIL_FROM`, `ALLOW_DEV_OTP=false`, `STORAGE_DRIVER=s3`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`; `S3_ENDPOINT` for R2 (omit for AWS). Optional `ANTHROPIC_API_KEY` only if enabling that parsing path. Do not set dev OTP/seed values or local storage directory in production.
+4. Run `npx prisma migrate deploy` against the intended production database after backup. Never seed production.
+5. Create the first admin directly in the database with verified email and appropriately hashed password if using password login; verify actual login.
+6. Finish the unverified browser/email/storage checks before public launch.

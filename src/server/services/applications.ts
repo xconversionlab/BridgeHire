@@ -139,7 +139,9 @@ export async function listMyApplications(seekerUserId: string) {
 export async function getMyApplication(seekerUserId: string, applicationId: string) {
   const app = await db.application.findFirst({
     where: { id: applicationId, seeker: { userId: seekerUserId } },
-    include: {
+    select: {
+      id: true, status: true, appliedAt: true, updatedAt: true, lastStatusChangeAt: true,
+      matchScore: true, seekerNote: true, expectedCtc: true, rejectionReason: true, withdrawnReason: true,
       job: {
         select: {
           id: true, title: true, description: true, locations: true, jobType: true, status: true,
@@ -302,36 +304,39 @@ export async function changeStatus(opts: {
   }
 
   // Optimistic concurrency (PRD §23): conditional update on version.
-  const result = await db.application.updateMany({
-    where: {
-      id: app.id,
-      ...(input.expectedVersion !== undefined && { version: input.expectedVersion }),
-    },
-    data: {
-      status: input.status,
-      version: { increment: 1 },
-      lastStatusChangeAt: new Date(),
-      ...(input.status === 'REJECTED'
-        ? { rejectionReason: input.rejectionReason, rejectionNote: input.note || null }
-        : {}),
-    },
-  })
-  if (result.count === 0) {
-    const fresh = await db.application.findUnique({
-      where: { id: app.id },
-      select: { status: true, version: true, updatedAt: true },
+  await db.$transaction(async (tx) => {
+    const result = await tx.application.updateMany({
+      where: { id: app.id, version: app.version, AND: input.expectedVersion === undefined ? [] : [{ version: input.expectedVersion }] },
+      data: {
+        status: input.status,
+        version: { increment: 1 },
+        lastStatusChangeAt: new Date(),
+        ...(input.status === 'REJECTED'
+          ? { rejectionReason: input.rejectionReason, rejectionNote: input.note || null }
+          : {}),
+      },
     })
-    throw new ApiError('STALE_UPDATE', 'A teammate updated this candidate just now. Refreshed the latest status for you.', { current: fresh })
-  }
-
-  await db.applicationEvent.create({
-    data: {
-      applicationId: app.id,
-      fromStatus: app.status,
-      toStatus: input.status,
-      actorUserId: opts.actorUserId,
-      note: input.note || (input.status === 'REJECTED' ? input.rejectionReason : null),
-    },
+    if (result.count === 0) {
+      const fresh = await tx.application.findUnique({
+        where: { id: app.id }, select: { status: true, version: true, updatedAt: true },
+      })
+      throw new ApiError('STALE_UPDATE', 'A teammate updated this candidate just now. Refreshed the latest status for you.', { current: fresh })
+    }
+    await tx.applicationEvent.create({
+      data: {
+        applicationId: app.id, fromStatus: app.status, toStatus: input.status,
+        actorUserId: opts.actorUserId,
+        note: input.note || (input.status === 'REJECTED' ? input.rejectionReason : null),
+      },
+    })
+    if (input.status === 'JOINED') {
+      const confirmation = { recruiterConfirmedAt: new Date(), recruiterUserId: opts.actorUserId }
+      await tx.placementConfirmation.upsert({
+        where: { applicationId: app.id },
+        create: { applicationId: app.id, ...confirmation },
+        update: confirmation,
+      })
+    }
   })
 
   // Seeker-facing status notification (PRD §16). Copy is stage-aware.
@@ -347,21 +352,6 @@ export async function changeStatus(opts: {
     actorUserId: opts.actorUserId, action: 'application.status_changed', entityType: 'application', entityId: app.id,
     oldValue: { status: app.status }, newValue: { status: input.status, reason: input.rejectionReason ?? null },
   })
-
-  if (input.status === 'JOINED') {
-    await db.placementConfirmation.upsert({
-      where: { applicationId: app.id },
-      create: {
-        applicationId: app.id,
-        recruiterConfirmedAt: new Date(),
-        recruiterUserId: opts.actorUserId,
-      },
-      update: {
-        recruiterConfirmedAt: new Date(),
-        recruiterUserId: opts.actorUserId,
-      },
-    })
-  }
 
   const updated = await db.application.findUnique({ where: { id: app.id }, select: { id: true, status: true, version: true, updatedAt: true } })
   return { application: updated!, unchanged: false }

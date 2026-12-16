@@ -190,7 +190,7 @@ export async function exportUserData(userId: string) {
   const [user, profile, applications, notes, consents, notifications, membership] = await Promise.all([
     db.user.findUnique({ where: { id: userId }, select: { id: true, fullName: true, email: true, phone: true, role: true, createdAt: true } }),
     db.seekerProfile.findUnique({ where: { userId } }),
-    db.application.findMany({ where: { seeker: { userId } }, include: { job: { select: { title: true, org: { select: { name: true } } } }, events: true } }),
+    db.application.findMany({ where: { seeker: { userId } }, select: { id: true, status: true, appliedAt: true, updatedAt: true, matchScore: true, seekerNote: true, expectedCtc: true, rejectionReason: true, withdrawnReason: true, job: { select: { title: true, org: { select: { name: true } } } }, events: { select: { id: true, fromStatus: true, toStatus: true, createdAt: true } } } }),
     db.applicationNote.findMany({ where: { authorUserId: userId } }),
     db.consentRecord.findMany({ where: { userId } }),
     db.notification.findMany({ where: { userId }, take: 500, orderBy: { createdAt: 'desc' } }),

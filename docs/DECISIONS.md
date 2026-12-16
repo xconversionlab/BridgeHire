@@ -44,8 +44,9 @@ added, removed, or redesigned.
 - CTC entered/displayed in **LPA**, stored as annual INR (PRD §10).
 
 ## Testing & verification
-- 29 vitest unit tests: matching math, completeness weights, crypto round-trips, rate-limit windows, transition/apply/job schema rules, phone normalisation.
-- 39-assertion HTTP smoke suite (`scripts/smoke.ts`) run against the **production build** with fresh seed data (`npm run smoke`), covering all three role journeys end-to-end including failure paths (dup-apply 409, stale-version 409, reject-without-reason, unauthorized access).
+- The current verification ledger is `BUILD_STATUS.md`. Historical test counts are not evidence for a newer revision.
+- The local HTTP smoke suite runs against `next start` and uses seeded, email-verified password accounts; it does not prove OTP or reset email delivery.
+- Rate limits remain per-instance in memory; **no Redis or shared rate-limit store is installed**.
 
 ## Known deferrals (per PRD §24)
 AI/semantic matching, interview calendars, WhatsApp, payments/monetisation enforcement beyond the `subscriptionTier` field, custom pipeline stages, direct-employer portal, multi-language UI.
