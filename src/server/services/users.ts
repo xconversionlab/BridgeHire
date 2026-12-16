@@ -6,6 +6,10 @@ import { verifyOtp, consumeOtp } from '../auth/otp'
 import { createSession, revokeAllSessions } from '../auth/session'
 import { audit } from '../audit'
 import { CONSENT_VERSION } from '@/lib/constants'
+import { generateToken, hashToken } from '../crypto'
+import { sendEmailStrict } from '../drivers/email'
+import { env } from '../env'
+import { logger } from '../logger'
 import { randomUUID } from 'node:crypto'
 
 /**
@@ -51,8 +55,13 @@ export async function loginOrRegisterWithOtp(input: {
     // Consume before changing account state or issuing a session. This makes
     // concurrent verification attempts single-use even across app instances.
     await consumeOtp(otp?.id ?? null)
+    // A password set before the inbox was proven does not belong to this person.
     if (!existing.isEmailVerified) {
-      await db.user.update({ where: { id: existing.id }, data: { isEmailVerified: true } })
+      await db.user.update({
+        where: { id: existing.id },
+        data: { isEmailVerified: true, passwordHash: null },
+      })
+      await revokeAllSessions(existing.id)
     }
     await createSession(existing.id, { ip: input.ip, userAgent: input.userAgent })
     return { userId: existing.id, role: existing.role, isNew: false }
@@ -85,51 +94,95 @@ export async function loginOrRegisterWithOtp(input: {
   return { userId: user.id, role: user.role, isNew: true }
 }
 
-export async function registerWithEmail(input: {
-  role: 'SEEKER' | 'CONSULTANCY'
-  fullName: string
-  email: string
-  phone: string
-  password: string
-  consents: Consents
-  ip?: string
-  userAgent?: string
-}): Promise<{ userId: string; role: Role }> {
-  const [emailTaken, phoneTaken] = await Promise.all([
-    db.user.findUnique({ where: { email: input.email } }),
-    db.user.findUnique({ where: { phone: input.phone } }),
-  ])
-  if (emailTaken) throw ApiError.conflict('An account with this email already exists. Try signing in.')
-  if (phoneTaken) throw ApiError.conflict('An account with this phone number already exists. Try signing in with OTP.')
-
-  const user = await db.user.create({
-    data: {
-      role: input.role,
-      fullName: input.fullName,
-      email: input.email,
-      phone: input.phone,
-      passwordHash: await hashPassword(input.password),
-      notificationPrefs: {},
-    },
-  })
-  await recordConsents(user.id, input.consents, input.ip)
-  if (user.role === 'SEEKER') {
-    await db.seekerProfile.create({ data: { userId: user.id, fullName: input.fullName } })
-  }
-  await audit({ actorUserId: user.id, action: 'user.registered', entityType: 'user', entityId: user.id, newValue: { role: user.role, via: 'email' }, ip: input.ip })
-  await createSession(user.id, { ip: input.ip, userAgent: input.userAgent })
-  return { userId: user.id, role: user.role }
-}
-
 export async function loginWithPassword(input: { email: string; password: string; ip?: string; userAgent?: string }) {
   const user = await db.user.findUnique({ where: { email: input.email } })
   // Uniform error to avoid account enumeration (PRD §21)
   const fail = () => ApiError.unauthorized('Incorrect email or password.')
   if (!user || !user.passwordHash || user.deletedAt) throw fail()
+  if (!user.isEmailVerified) throw fail()
   if (!(await verifyPassword(input.password, user.passwordHash))) throw fail()
   if (user.isSuspended) throw new ApiError('SUSPENDED', 'This account is suspended. Contact support@bridgehire.in.')
   await createSession(user.id, { ip: input.ip, userAgent: input.userAgent })
   return { userId: user.id, role: user.role }
+}
+
+const RESET_TTL_MS = 60 * 60 * 1000
+
+/** Always resolves without revealing whether the email exists. */
+export async function requestPasswordReset(email: string, ip?: string): Promise<void> {
+  const user = await db.user.findUnique({ where: { email } })
+  if (!user || !user.passwordHash || !user.isEmailVerified || user.deletedAt || user.isSuspended) return
+
+  const token = generateToken()
+  await db.emailToken.updateMany({
+    where: { userId: user.id, type: 'RESET_PASSWORD', consumedAt: null },
+    data: { consumedAt: new Date() },
+  })
+  const record = await db.emailToken.create({
+    data: {
+      userId: user.id,
+      tokenHash: hashToken(token),
+      type: 'RESET_PASSWORD',
+      expiresAt: new Date(Date.now() + RESET_TTL_MS),
+    },
+  })
+  const url = `${env.APP_URL}/reset-password?token=${encodeURIComponent(token)}`
+  try {
+    await sendEmailStrict({
+      to: email,
+      subject: 'Reset your BridgeHire password',
+      heading: 'Choose a new password',
+      bodyLines: [
+        'We received a request to reset the password on your BridgeHire account.',
+        'This link expires in 60 minutes and can only be used once.',
+        'If you did not ask for this, you can ignore the email. Your password will stay the same.',
+      ],
+      cta: { label: 'Reset password', url },
+    })
+  } catch (error) {
+    await db.emailToken.delete({ where: { id: record.id } }).catch(() => undefined)
+    logger.error('password reset email failed', { error: error instanceof Error ? error.message : String(error) })
+    return
+  }
+  await audit({ actorUserId: user.id, action: 'user.password_reset_requested', entityType: 'user', entityId: user.id, ip })
+}
+
+export async function resetPasswordWithToken(token: string, password: string, ip?: string): Promise<void> {
+  const record = await db.emailToken.findUnique({
+    where: { tokenHash: hashToken(token) },
+    include: { user: true },
+  })
+  if (!record || record.type !== 'RESET_PASSWORD' || record.consumedAt || record.expiresAt < new Date()) {
+    throw ApiError.badRequest('This reset link is invalid or has expired. Request a new one.')
+  }
+  if (record.user.deletedAt || record.user.isSuspended) {
+    throw ApiError.forbidden('This account cannot be recovered this way. Contact support@bridgehire.in.')
+  }
+  const consumed = await db.emailToken.updateMany({
+    where: { id: record.id, consumedAt: null },
+    data: { consumedAt: new Date() },
+  })
+  if (consumed.count !== 1) {
+    throw ApiError.badRequest('This reset link is invalid or has expired. Request a new one.')
+  }
+  await db.user.update({
+    where: { id: record.userId },
+    data: { passwordHash: await hashPassword(password), isEmailVerified: true },
+  })
+  await revokeAllSessions(record.userId)
+  await audit({ actorUserId: record.userId, action: 'user.password_reset', entityType: 'user', entityId: record.userId, ip })
+}
+
+export async function setPassword(userId: string, input: { currentPassword?: string; password: string }): Promise<void> {
+  const user = await db.user.findUnique({ where: { id: userId } })
+  if (!user || user.deletedAt) throw ApiError.unauthorized()
+  if (user.passwordHash) {
+    if (!input.currentPassword || !(await verifyPassword(input.currentPassword, user.passwordHash))) {
+      throw ApiError.unauthorized('Current password is incorrect.')
+    }
+  }
+  await db.user.update({ where: { id: userId }, data: { passwordHash: await hashPassword(input.password) } })
+  await audit({ actorUserId: userId, action: 'user.password_set', entityType: 'user', entityId: userId })
 }
 
 /** DPDP data export (PRD §13 "data export"). */

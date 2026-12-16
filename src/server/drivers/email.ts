@@ -16,14 +16,33 @@ export interface EmailMessage {
   cta?: { label: string; url: string }
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&')
+    .replace(/</g, '<')
+    .replace(/>/g, '>')
+    .replace(/"/g, '"')
+    .replace(/'/g, '&#39;')
+}
+
+function safeUrl(url: string): string {
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '#'
+    return escapeHtml(parsed.toString())
+  } catch {
+    return '#'
+  }
+}
+
 function renderHtml(msg: EmailMessage): string {
   const cta = msg.cta
     ? `<tr><td style="padding:24px 0 8px">
-        <a href="${msg.cta.url}" style="display:inline-block;background:#1E4FD1;color:#fff;text-decoration:none;font-weight:600;padding:12px 22px;border-radius:8px;font-size:14px">${msg.cta.label}</a>
+        <a href="${safeUrl(msg.cta.url)}" style="display:inline-block;background:#1E4FD1;color:#fff;text-decoration:none;font-weight:600;padding:12px 22px;border-radius:8px;font-size:14px">${escapeHtml(msg.cta.label)}</a>
       </td></tr>`
     : ''
   const paragraphs = msg.bodyLines
-    .map((l) => `<p style="margin:0 0 12px;color:#3A4657;font-size:14px;line-height:1.6">${l}</p>`)
+    .map((l) => `<p style="margin:0 0 12px;color:#3A4657;font-size:14px;line-height:1.6">${escapeHtml(l)}</p>`)
     .join('')
   return `<!doctype html><html><body style="margin:0;background:#F4F7FB;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center" style="padding:32px 16px">
@@ -32,7 +51,7 @@ function renderHtml(msg: EmailMessage): string {
         <div style="font-size:17px;font-weight:800;color:#0F1B2D;letter-spacing:-0.3px">Bridge<span style="color:#1E4FD1">Hire</span></div>
       </td></tr>
       <tr><td style="padding:20px 32px 4px">
-        <h1 style="margin:0 0 12px;font-size:19px;color:#0F1B2D;letter-spacing:-0.2px">${msg.heading}</h1>
+        <h1 style="margin:0 0 12px;font-size:19px;color:#0F1B2D;letter-spacing:-0.2px">${escapeHtml(msg.heading)}</h1>
         ${paragraphs}
       </td></tr>
       ${cta}

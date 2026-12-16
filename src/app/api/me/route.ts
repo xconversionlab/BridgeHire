@@ -13,5 +13,6 @@ export const GET = handler(async () => {
     })
     orgStatus = m ? m.org.verificationStatus : 'NO_ORG'
   }
-  return ok({ user, orgStatus })
+  const password = await db.user.findUnique({ where: { id: user.id }, select: { passwordHash: true } })
+  return ok({ user, orgStatus, hasPassword: !!password?.passwordHash })
 })

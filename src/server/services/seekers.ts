@@ -5,7 +5,7 @@ import { audit } from '../audit'
 import { computeCompleteness } from '../completeness'
 import { parseResume } from '../parsing/resume'
 import {
-  storage, buildFileKey, validateUpload, RESUME_MIME_TYPES, RESUME_MAX_BYTES,
+  storage, buildFileKey, validateUpload, assertFileSignature, RESUME_MIME_TYPES, RESUME_MAX_BYTES,
 } from '../drivers/storage'
 import type { SeekerProfileInput } from '@/lib/validation'
 
@@ -100,6 +100,7 @@ export async function setPoolOptIn(userId: string, poolOptIn: boolean, ip?: stri
 export async function uploadResume(userId: string, file: File) {
   const ext = validateUpload(file, RESUME_MIME_TYPES, RESUME_MAX_BYTES)
   const buffer = Buffer.from(await file.arrayBuffer())
+  assertFileSignature(buffer, ext)
 
   const profile = await db.seekerProfile.findUnique({ where: { userId }, select: { id: true, resumeFileKey: true } })
   if (!profile) throw ApiError.notFound('Profile not found.')

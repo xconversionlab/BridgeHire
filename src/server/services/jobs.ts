@@ -4,6 +4,8 @@ import { ApiError } from '../errors'
 import { audit } from '../audit'
 import { emitToMany } from '../notify'
 import { computeMatch } from '../matching'
+import { buildPublicJobWhere, openJobWindow } from '../query-filters'
+import { isSameOrgDuplicate, isSuspiciousCopy } from '../duplicates'
 import type { JobUpsertInput } from '@/lib/validation'
 import type { z } from 'zod'
 import type { jobSearchSchema } from '@/lib/validation'
@@ -24,6 +26,9 @@ const publicJobSelect = {
 } satisfies Prisma.JobSelect
 
 export async function createJob(orgId: string, actorUserId: string, input: JobUpsertInput) {
+  if (input.status === 'OPEN') {
+    await assertNotDuplicate(orgId, null, input)
+  }
   const job = await db.job.create({
     data: {
       orgId,
@@ -46,13 +51,22 @@ export async function createJob(orgId: string, actorUserId: string, input: JobUp
       postedAt: input.status === 'OPEN' ? new Date() : null,
     },
   })
-  await audit({ actorUserId, action: 'job.created', entityType: 'job', entityId: job.id, newValue: { title: job.title, status: job.status } })
-  return job
+  const suspicious = input.status === 'OPEN' ? await flagSuspiciousCopies(job.id, orgId, input) : false
+  await audit({ actorUserId, action: 'job.created', entityType: 'job', entityId: job.id, newValue: { title: job.title, status: job.status, suspicious } })
+  return { ...job, duplicateWarning: suspicious ? 'This listing looks similar to one already published by another consultancy. It is live, and our team will review it.' : null }
 }
 
 export async function updateJob(orgId: string, actorUserId: string, jobId: string, input: Partial<JobUpsertInput>) {
   const existing = await db.job.findFirst({ where: { id: jobId, orgId } })
   if (!existing) throw ApiError.notFound('Job not found.')
+
+  const nextStatus = input.status ?? existing.status
+  if (nextStatus === 'OPEN') {
+    await assertNotDuplicate(orgId, jobId, {
+      title: input.title ?? existing.title,
+      locations: input.locations ?? existing.locations,
+    })
+  }
 
   const becomesOpen = input.status === 'OPEN' && existing.status === 'DRAFT'
   const job = await db.job.update({
@@ -77,7 +91,14 @@ export async function updateJob(orgId: string, actorUserId: string, jobId: strin
     },
   })
   await audit({ actorUserId, action: 'job.updated', entityType: 'job', entityId: jobId })
-  return job
+  const suspicious = nextStatus === 'OPEN'
+    ? await flagSuspiciousCopies(jobId, orgId, {
+        title: job.title,
+        description: job.description,
+        locations: job.locations,
+      })
+    : false
+  return { ...job, duplicateWarning: suspicious ? 'This listing looks similar to one already published by another consultancy. It stays live while we review it.' : null }
 }
 
 /** Close (or mark filled). Notifies active applicants (PRD §16 JOB_CLOSED). */
@@ -123,37 +144,76 @@ export async function getOrgJob(orgId: string, jobId: string) {
   return job
 }
 
+async function assertNotDuplicate(
+  orgId: string,
+  exceptJobId: string | null,
+  input: { title: string; locations: string[] },
+) {
+  const open = await db.job.findMany({
+    where: {
+      orgId,
+      ...(exceptJobId ? { id: { not: exceptJobId } } : {}),
+      ...openJobWindow(),
+    },
+    select: { id: true, title: true, locations: true },
+  })
+  const hit = open.find((job) => isSameOrgDuplicate(input, job))
+  if (hit) {
+    throw ApiError.conflict(`You already have an open role titled “${hit.title}”. Update that listing instead of posting a duplicate.`)
+  }
+}
+
+async function flagSuspiciousCopies(
+  jobId: string,
+  orgId: string,
+  input: { title: string; description: string; locations: string[] },
+) {
+  const others = await db.job.findMany({
+    where: { orgId: { not: orgId }, ...openJobWindow() },
+    select: { id: true, title: true, locations: true, description: true },
+    take: 200,
+    orderBy: { postedAt: 'desc' },
+  })
+  const hit = others.find((job) => isSuspiciousCopy(input, job))
+  if (!hit) return false
+  const existingFlag = await db.jobFlag.findFirst({
+    where: { jobId, status: 'OPEN', reason: 'SUSPICIOUS_DUPLICATE' },
+    select: { id: true },
+  })
+  if (!existingFlag) {
+    await db.jobFlag.create({
+      data: {
+        jobId,
+        reason: 'SUSPICIOUS_DUPLICATE',
+        note: `Automatically flagged. Similar open listing ${hit.id}.`,
+      },
+    })
+  }
+  return true
+}
+
 // ── Public search (PRD FR-10, §14 GET /api/jobs) ────────────────────────────
 
 export async function searchPublicJobs(params: z.infer<typeof jobSearchSchema>, seekerUserId?: string) {
   const skills = params.skills == null ? [] : Array.isArray(params.skills) ? params.skills : [params.skills]
+  const where = buildPublicJobWhere({
+    q: params.q,
+    location: params.location,
+    skills,
+    expMax: params.expMax,
+    salaryMin: params.salaryMin,
+    jobType: params.jobType,
+    org: params.org,
+  }) as Prisma.JobWhereInput
 
-  const where: Prisma.JobWhereInput = {
-    status: 'OPEN',
-    org: { verificationStatus: 'VERIFIED' },
-    OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
-    ...(params.q && {
-      AND: [{ OR: [
-        { title: { contains: params.q, mode: 'insensitive' } },
-        { description: { contains: params.q, mode: 'insensitive' } },
-        { mustSkills: { hasSome: [params.q] } },
-        { org: { name: { contains: params.q, mode: 'insensitive' } } },
-      ] }],
-    }),
-    ...(params.location && { locations: { hasSome: [params.location] } }),
-    ...(skills.length > 0 && { OR: [{ mustSkills: { hasSome: skills } }, { goodSkills: { hasSome: skills } }] }),
-    ...(params.expMax != null && { minExpYears: { lte: params.expMax } }),
-    ...(params.salaryMin != null && { salaryDisclosed: true, salaryMax: { gte: params.salaryMin } }),
-    ...(params.jobType && { jobType: params.jobType }),
-    ...(params.org && { org: { verificationStatus: 'VERIFIED', name: { contains: params.org, mode: 'insensitive' } } }),
-  }
-
-  // Location filter uses case-insensitive matching via raw ILIKE on array? Keep
-  // it simple + indexable: exact-token hasSome first; fall back handled client-side.
   const orderBy: Prisma.JobOrderByWithRelationInput[] =
     params.sort === 'salary'
       ? [{ salaryMax: { sort: 'desc', nulls: 'last' } }, { postedAt: 'desc' }]
       : [{ postedAt: 'desc' }]
+
+  const excludeApplied = params.excludeApplied === 'true' && !!seekerUserId
+  const take = excludeApplied ? Math.min(50, params.limit * 4) : params.limit
+  const skip = excludeApplied ? 0 : (params.page - 1) * params.limit
 
   const [total, jobs] = await Promise.all([
     db.job.count({ where }),
@@ -161,8 +221,8 @@ export async function searchPublicJobs(params: z.infer<typeof jobSearchSchema>, 
       where,
       select: publicJobSelect,
       orderBy,
-      skip: (params.page - 1) * params.limit,
-      take: params.limit,
+      skip,
+      take,
     }),
   ])
 
@@ -198,6 +258,11 @@ export async function searchPublicJobs(params: z.infer<typeof jobSearchSchema>, 
     }
   }
 
+  if (excludeApplied) {
+    decorated = decorated.filter((j) => !j.hasApplied).slice(0, params.limit)
+    return { jobs: decorated, total: decorated.length, page: 1, pages: 1 }
+  }
+
   return { jobs: decorated, total, page: params.page, pages: Math.max(1, Math.ceil(total / params.limit)) }
 }
 
@@ -207,11 +272,17 @@ export async function getPublicJob(jobId: string, seekerUserId?: string) {
     where: { id: jobId },
     select: { ...publicJobSelect, description: true, education: true, closedAt: true, viewsCount: true },
   })
-  if (!job || job.org.verificationStatus !== 'VERIFIED' || job.status === 'DRAFT') {
+  if (!job || job.org.verificationStatus !== 'VERIFIED' || job.status === 'DRAFT' || job.status === 'PAUSED') {
     throw ApiError.notFound('This job is not available.')
   }
+  const expired = job.status === 'OPEN' && job.expiresAt && job.expiresAt < new Date()
+  if (expired) {
+    return { ...job, status: 'CLOSED' as const, matchScore: undefined, hasApplied: false, matchDetail: null, myApplication: null, expired: true }
+  }
   // Best-effort view counter (no await race concerns — atomic increment)
-  db.job.update({ where: { id: jobId }, data: { viewsCount: { increment: 1 } } }).catch(() => {})
+  if (job.status === 'OPEN') {
+    db.job.update({ where: { id: jobId }, data: { viewsCount: { increment: 1 } } }).catch(() => {})
+  }
 
   if (!seekerUserId) return { ...job, matchScore: undefined, hasApplied: false, matchDetail: null, myApplication: null }
 

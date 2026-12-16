@@ -1,7 +1,8 @@
 import type { Prisma } from '@prisma/client'
 import { differenceInCalendarDays, subDays, startOfDay, format } from 'date-fns'
 import { db } from '../db'
-import { PIPELINE_STAGES } from '@/lib/constants'
+import { PIPELINE_STAGES, STALE_STATUS_DAYS } from '@/lib/constants'
+import { emitToMany } from '../notify'
 
 /**
  * Notifications (FR-16/FR-17) + role dashboards (FR-18/FR-19) + analytics (FR-20/FR-21).
@@ -66,7 +67,9 @@ export async function seekerDashboard(userId: string) {
 export async function consultancyDashboard(orgId: string) {
   const now = new Date()
   const thirtyAgo = subDays(now, 30)
-  const [openJobs, statusGroups, newThisWeek, expiring, recentApps, placements30] = await Promise.all([
+  const staleBefore = subDays(now, STALE_STATUS_DAYS)
+  const activeStatuses = ['NEW', 'SCREENING', 'SHORTLISTED', 'INTERVIEW_SCHEDULED', 'INTERVIEWED', 'OFFER_EXTENDED', 'OFFER_ACCEPTED'] as const
+  const [openJobs, statusGroups, newThisWeek, expiring, recentApps, placements30, confirmedPlacements, staleApps] = await Promise.all([
     db.job.count({ where: { orgId, status: 'OPEN' } }),
     db.application.groupBy({ by: ['status'], where: { job: { orgId } }, _count: true }),
     db.application.count({ where: { job: { orgId }, createdAt: { gte: subDays(now, 7) } } }),
@@ -86,11 +89,75 @@ export async function consultancyDashboard(orgId: string) {
       },
     }),
     db.application.count({ where: { job: { orgId }, status: 'JOINED', updatedAt: { gte: thirtyAgo } } }),
+    db.placementConfirmation.count({
+      where: { application: { job: { orgId } }, recruiterConfirmedAt: { not: null }, seekerConfirmedAt: { not: null } },
+    }),
+    db.application.findMany({
+      where: { job: { orgId }, status: { in: [...activeStatuses] }, lastStatusChangeAt: { lt: staleBefore } },
+      orderBy: { lastStatusChangeAt: 'asc' },
+      take: 8,
+      select: {
+        id: true, status: true, lastStatusChangeAt: true,
+        seeker: { select: { user: { select: { fullName: true } } } },
+        job: { select: { id: true, title: true } },
+      },
+    }),
   ])
   const counts = Object.fromEntries(statusGroups.map((g) => [g.status, g._count]))
   const totalApplications = statusGroups.reduce((s, g) => s + g._count, 0)
   const needsAction = (counts['NEW'] ?? 0) + (counts['SCREENING'] ?? 0)
-  return { openJobs, counts, totalApplications, newThisWeek, needsAction, expiring, recentApps, placements30 }
+  await remindConsultancy(orgId, { expiring, staleCount: staleApps.length }).catch(() => undefined)
+  return {
+    openJobs, counts, totalApplications, newThisWeek, needsAction, expiring, recentApps,
+    placements30, confirmedPlacements, staleApps,
+  }
+}
+
+async function remindConsultancy(orgId: string, input: { expiring: { id: string; title: string }[]; staleCount: number }) {
+  const members = await db.orgMembership.findMany({ where: { orgId }, select: { userId: true } })
+  if (members.length === 0) return
+  const since = subDays(new Date(), 1)
+  if (input.staleCount > 0) {
+    const already = await db.notification.findFirst({
+      where: {
+        userId: { in: members.map((m) => m.userId) },
+        type: 'SYSTEM',
+        createdAt: { gte: since },
+        metadata: { path: ['kind'], equals: 'stale_digest' },
+      },
+      select: { id: true },
+    })
+    if (!already) {
+      await emitToMany(members.map((m) => m.userId), (userId) => ({
+        userId,
+        type: 'SYSTEM',
+        title: input.staleCount === 1 ? '1 candidate is waiting on a status update' : `${input.staleCount} candidates are waiting on a status update`,
+        body: `Nothing has changed for ${STALE_STATUS_DAYS} or more days. A short update keeps the journey honest.`,
+        linkPath: '/consultancy',
+        metadata: { kind: 'stale_digest', count: input.staleCount },
+      }))
+    }
+  }
+  for (const job of input.expiring) {
+    const already = await db.notification.findFirst({
+      where: {
+        userId: { in: members.map((m) => m.userId) },
+        type: 'JOB_EXPIRING',
+        createdAt: { gte: subDays(new Date(), 3) },
+        metadata: { path: ['jobId'], equals: job.id },
+      },
+      select: { id: true },
+    })
+    if (already) continue
+    await emitToMany(members.map((m) => m.userId), (userId) => ({
+      userId,
+      type: 'JOB_EXPIRING',
+      title: `“${job.title}” expires soon`,
+      body: 'Renew or close it so candidates are not applying to a role that is about to disappear.',
+      linkPath: `/consultancy/jobs/${job.id}/edit`,
+      metadata: { jobId: job.id },
+    }))
+  }
 }
 
 // ── Analytics (FR-20/FR-21) ─────────────────────────────────────────────────

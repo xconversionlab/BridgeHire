@@ -13,6 +13,7 @@ export interface MeResponse {
     isEmailVerified: boolean
   } | null
   orgStatus?: string | null
+  hasPassword?: boolean
 }
 
 export function useMe() {

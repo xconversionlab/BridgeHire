@@ -21,6 +21,7 @@ export interface EmitInput {
   /** in-app deep link, e.g. /seeker/applications/123 */
   linkPath?: string
   emailCta?: { label: string; path: string }
+  metadata?: Record<string, string | number | boolean>
 }
 
 type Prefs = Record<string, { inApp?: boolean; email?: boolean }>
@@ -49,6 +50,7 @@ export async function emitEvent(input: EmitInput): Promise<void> {
         title: input.title,
         body: input.body,
         linkUrl: input.linkPath,
+        ...(input.metadata ? { metadata: input.metadata } : {}),
       },
     })
   }

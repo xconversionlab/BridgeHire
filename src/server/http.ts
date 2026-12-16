@@ -82,9 +82,12 @@ export function parseQuery<S extends ZodTypeAny>(req: NextRequest, schema: S): Z
 }
 
 export function clientIp(req: NextRequest): string {
-  return (
-    req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ??
-    req.headers.get('x-real-ip') ??
-    'unknown'
-  )
+  const fwd = req.headers.get('x-forwarded-for')
+  if (fwd) {
+    const parts = fwd.split(',').map((s) => s.trim()).filter(Boolean)
+    // Prefer the rightmost hop. A client-supplied prefix cannot rotate the bucket
+    // when a trusted proxy appends the real address.
+    if (parts.length > 0) return parts[parts.length - 1]!
+  }
+  return req.headers.get('x-real-ip') ?? 'unknown'
 }

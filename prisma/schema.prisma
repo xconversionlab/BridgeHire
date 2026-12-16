@@ -163,6 +163,8 @@ model User {
   sentInvites     OrgInvite[]        @relation("InviteSender")
   uploadedKyc     KycDocument[]      @relation("KycUploader")
   jobFlags        JobFlag[]          @relation("FlagReporter")
+  interviewsCreated Interview[]      @relation("InterviewCreator")
+  placementsRecorded PlacementConfirmation[] @relation("PlacementRecruiter")
 
   @@index([role])
   @@map("users")
@@ -256,6 +258,7 @@ model SeekerProfile {
   updatedAt          DateTime  @updatedAt
 
   applications Application[]
+  savedJobs    SavedJob[]
 
   @@index([poolOptIn])
   @@index([experienceYears])
@@ -376,6 +379,7 @@ model Job {
 
   applications Application[]
   flags        JobFlag[]
+  saves        SavedJob[]
 
   @@index([status, postedAt(sort: Desc)])
   @@index([orgId, status])
@@ -402,8 +406,10 @@ model Application {
   createdAt          DateTime          @default(now())
   updatedAt          DateTime          @updatedAt
 
-  events ApplicationEvent[]
-  notes  ApplicationNote[]
+  events    ApplicationEvent[]
+  notes     ApplicationNote[]
+  interview Interview?
+  placement PlacementConfirmation?
 
   @@unique([jobId, seekerId]) // duplicate-apply prevention at the database level
   @@index([seekerId, appliedAt(sort: Desc)])
@@ -455,6 +461,60 @@ model JobFlag {
 
   @@index([status])
   @@map("job_flags")
+}
+
+model SavedJob {
+  id        String        @id @default(uuid()) @db.Uuid
+  seekerId  String        @db.Uuid
+  seeker    SeekerProfile @relation(fields: [seekerId], references: [id], onDelete: Cascade)
+  jobId     String        @db.Uuid
+  job       Job           @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  createdAt DateTime      @default(now())
+
+  @@unique([seekerId, jobId])
+  @@index([seekerId, createdAt(sort: Desc)])
+  @@map("saved_jobs")
+}
+
+model Interview {
+  id            String      @id @default(uuid()) @db.Uuid
+  applicationId String      @unique @db.Uuid
+  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  scheduledAt   DateTime
+  mode          String
+  detail        String?
+  note          String?
+  createdById   String      @db.Uuid
+  createdBy     User        @relation("InterviewCreator", fields: [createdById], references: [id])
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@map("interviews")
+}
+
+/// A placement counts publicly only after both the consultancy and the candidate confirm it.
+model PlacementConfirmation {
+  id                   String      @id @default(uuid()) @db.Uuid
+  applicationId        String      @unique @db.Uuid
+  application          Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  recruiterConfirmedAt DateTime?
+  recruiterUserId      String?     @db.Uuid
+  recruiter            User?       @relation("PlacementRecruiter", fields: [recruiterUserId], references: [id])
+  seekerConfirmedAt    DateTime?
+  createdAt            DateTime    @default(now())
+  updatedAt            DateTime    @updatedAt
+
+  @@index([seekerConfirmedAt])
+  @@map("placement_confirmations")
+}
+
+/// Admin-editable platform configuration. Not a billing ledger.
+model PlatformSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+
+  @@map("platform_settings")
 }
 
 // ─────────────────────────── Notifications & audit ───────────────────────────

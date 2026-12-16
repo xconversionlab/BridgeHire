@@ -56,7 +56,7 @@ export async function getKycFileForAdmin(docId: string) {
 export async function decideVerification(opts: {
   adminUserId: string
   orgId: string
-  decision: 'VERIFIED' | 'REJECTED'
+  decision: 'VERIFIED' | 'REJECTED' | 'SUSPENDED'
   notes?: string
   ip?: string
 }) {
@@ -77,16 +77,13 @@ export async function decideVerification(opts: {
   })
 
   const members = await db.orgMembership.findMany({ where: { orgId: opts.orgId }, select: { userId: true } })
-  await emitToMany(members.map((m) => m.userId), (userId) => ({
-    userId,
-    type: opts.decision === 'VERIFIED' ? 'VERIFICATION_APPROVED' : 'VERIFICATION_REJECTED',
-    title: opts.decision === 'VERIFIED' ? `${org.name} is now verified ✓` : `Verification needs attention`,
-    body:
-      opts.decision === 'VERIFIED'
-        ? 'You can now post jobs and receive applications. Welcome to BridgeHire.'
-        : `Your verification was not approved${opts.notes ? `: ${opts.notes}` : '.'} Re-upload documents to try again.`,
-    linkPath: opts.decision === 'VERIFIED' ? '/consultancy' : '/consultancy/settings',
-  }))
+  const copy =
+    opts.decision === 'VERIFIED'
+      ? { type: 'VERIFICATION_APPROVED' as const, title: `${org.name} is now verified`, body: 'You can now post jobs and receive applications.', linkPath: '/consultancy' }
+      : opts.decision === 'SUSPENDED'
+        ? { type: 'SYSTEM' as const, title: `${org.name} is suspended`, body: opts.notes || 'This consultancy is suspended. Contact support@bridgehire.in.', linkPath: '/consultancy/settings' }
+        : { type: 'VERIFICATION_REJECTED' as const, title: 'Verification needs attention', body: `Your verification was not approved${opts.notes ? `: ${opts.notes}` : '.'} Re-upload documents to try again.`, linkPath: '/consultancy/settings' }
+  await emitToMany(members.map((m) => m.userId), (userId) => ({ userId, ...copy }))
   await audit({
     actorUserId: opts.adminUserId, action: `org.verification_${opts.decision.toLowerCase()}`,
     entityType: 'org', entityId: opts.orgId,

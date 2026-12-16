@@ -7,6 +7,16 @@
 const BASE = process.env.BASE ?? 'http://localhost:3000'
 const DEV_OTP = process.env.DEV_OTP_CODE ?? '000000'
 
+function assertLocalTarget(base: string) {
+  let host = ''
+  try { host = new URL(base).hostname } catch { host = '' }
+  if (host !== 'localhost' && host !== '127.0.0.1' && host !== '::1') {
+    console.error(`Refusing to run smoke against non-local host "${host || 'unknown'}".`)
+    process.exit(1)
+  }
+}
+assertLocalTarget(BASE)
+
 let pass = 0
 let fail = 0
 const failures: string[] = []

@@ -38,21 +38,38 @@ interface StorageDriver {
   delete(key: string): Promise<void>
 }
 
+function safeLocalPath(key: string): string {
+  if (!key || key.includes('..') || key.startsWith('/') || key.includes('\\') || key.includes('\0')) {
+    throw ApiError.badRequest('Invalid file reference.')
+  }
+  const root = path.resolve(env.LOCAL_STORAGE_DIR)
+  const full = path.resolve(root, key)
+  if (full !== root && !full.startsWith(root + path.sep)) {
+    throw ApiError.badRequest('Invalid file reference.')
+  }
+  return full
+}
+
 const localDriver: StorageDriver = {
   async put(key, data) {
-    const filePath = path.join(env.LOCAL_STORAGE_DIR, key)
+    const filePath = safeLocalPath(key)
     await mkdir(path.dirname(filePath), { recursive: true })
     await writeFile(filePath, data)
   },
   async get(key) {
     try {
-      return await readFile(path.join(env.LOCAL_STORAGE_DIR, key))
-    } catch {
+      return await readFile(safeLocalPath(key))
+    } catch (error) {
+      if (error instanceof ApiError) throw error
       throw ApiError.notFound('File not found in storage.')
     }
   },
   async delete(key) {
-    await unlink(path.join(env.LOCAL_STORAGE_DIR, key)).catch(() => {})
+    try {
+      await unlink(safeLocalPath(key))
+    } catch {
+      /* already gone */
+    }
   },
 }
 
@@ -110,4 +127,17 @@ export function validateUpload(
     throw new ApiError('UNSUPPORTED_FILE', `Unsupported file type. Allowed: ${Object.values(allowed).map((e) => e.toUpperCase()).join(', ')}.`)
   }
   return ext
+}
+
+/** Reject files whose bytes do not match the claimed type. */
+export function assertFileSignature(buffer: Buffer, ext: string): void {
+  const head = buffer.subarray(0, 8)
+  const ok =
+    (ext === 'pdf' && buffer.subarray(0, 5).toString('utf8') === '%PDF-') ||
+    (ext === 'docx' && head[0] === 0x50 && head[1] === 0x4b) ||
+    (ext === 'jpg' && head[0] === 0xff && head[1] === 0xd8) ||
+    (ext === 'png' && head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47)
+  if (!ok) {
+    throw new ApiError('UNSUPPORTED_FILE', 'The file contents do not match an allowed document type.')
+  }
 }

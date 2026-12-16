@@ -49,3 +49,23 @@ export const isProd = env.NODE_ENV === 'production'
 if (isProd && env.ALLOW_DEV_OTP) {
   throw new Error('ALLOW_DEV_OTP must be disabled in production')
 }
+
+const PLACEHOLDER_SECRETS = new Set([
+  'CHANGE_ME_openssl_rand_base64_32',
+  'changeme',
+  'secret',
+  'password',
+])
+
+if (isProd) {
+  if (PLACEHOLDER_SECRETS.has(env.SESSION_SECRET) || env.SESSION_SECRET.length < 32) {
+    throw new Error('SESSION_SECRET must be a unique value of at least 32 characters in production')
+  }
+  const keyBytes = Buffer.from(env.APP_ENCRYPTION_KEY, 'base64')
+  if (PLACEHOLDER_SECRETS.has(env.APP_ENCRYPTION_KEY) || keyBytes.length !== 32) {
+    throw new Error('APP_ENCRYPTION_KEY must be a fresh base64-encoded 32-byte key in production')
+  }
+  if (env.EMAIL_DRIVER !== 'resend' || !env.RESEND_API_KEY) {
+    throw new Error('Production email requires EMAIL_DRIVER=resend and RESEND_API_KEY')
+  }
+}

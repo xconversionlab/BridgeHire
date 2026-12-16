@@ -27,6 +27,31 @@ export const TERMINAL_STATUSES = ['JOINED', 'REJECTED', 'WITHDRAWN'] as const
 export const ALL_STATUSES = [...PIPELINE_STAGES, 'REJECTED', 'WITHDRAWN'] as const
 export type AppStatus = (typeof ALL_STATUSES)[number]
 
+/**
+ * The journey candidates and recruiters actually follow.
+ * Finer statuses (interviewed, offer accepted) stay in the database so history
+ * is not rewritten; the product shows six steps plus two outcomes.
+ */
+export const JOURNEY_STEPS = [
+  { id: 'APPLIED', label: 'Applied', statuses: ['NEW'], dropStatus: 'NEW' },
+  { id: 'SCREENING', label: 'Screening', statuses: ['SCREENING'], dropStatus: 'SCREENING' },
+  { id: 'SHORTLISTED', label: 'Shortlisted', statuses: ['SHORTLISTED'], dropStatus: 'SHORTLISTED' },
+  { id: 'INTERVIEW', label: 'Interview', statuses: ['INTERVIEW_SCHEDULED', 'INTERVIEWED'], dropStatus: 'INTERVIEW_SCHEDULED' },
+  { id: 'OFFER', label: 'Offer', statuses: ['OFFER_EXTENDED', 'OFFER_ACCEPTED'], dropStatus: 'OFFER_EXTENDED' },
+  { id: 'JOINED', label: 'Joined', statuses: ['JOINED'], dropStatus: 'JOINED' },
+] as const
+
+export type JourneyId = (typeof JOURNEY_STEPS)[number]['id']
+
+export function journeyIndex(status: string): number {
+  return JOURNEY_STEPS.findIndex((step) => (step.statuses as readonly string[]).includes(status))
+}
+
+/** Days without a status change before a recruiter is reminded. */
+export const STALE_STATUS_DAYS = 5
+
+export const POWERED_BY = { label: 'Powered by XConversionLab', href: 'https://xconversionlab.com' }
+
 interface StatusMeta {
   label: string
   shortLabel: string
@@ -39,8 +64,8 @@ interface StatusMeta {
 
 export const STATUS_META: Record<AppStatus, StatusMeta> = {
   NEW: {
-    label: 'New application',
-    shortLabel: 'New',
+    label: 'Applied',
+    shortLabel: 'Applied',
     badge: 'bg-slate-100 text-slate-700 ring-slate-200',
     dot: 'bg-slate-400',
     seekerHint: 'Your application has been received and is waiting for review.',
@@ -60,11 +85,11 @@ export const STATUS_META: Record<AppStatus, StatusMeta> = {
     seekerHint: 'You made the shortlist. The consultancy may reach out soon.',
   },
   INTERVIEW_SCHEDULED: {
-    label: 'Interview scheduled',
+    label: 'Interview',
     shortLabel: 'Interview',
     badge: 'bg-amber-50 text-amber-700 ring-amber-200',
     dot: 'bg-amber-500',
-    seekerHint: 'An interview has been scheduled. Check your email for details.',
+    seekerHint: 'An interview is planned. The time and place are on this application.',
   },
   INTERVIEWED: {
     label: 'Interviewed',
