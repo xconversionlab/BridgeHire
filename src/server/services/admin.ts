@@ -14,16 +14,17 @@ import { storage } from '../drivers/storage'
 
 // ── Verification queue ──────────────────────────────────────────────────────
 
-export async function verificationQueue() {
-  return db.consultancyOrg.findMany({
-    where: { verificationStatus: 'PENDING' },
+export async function verificationQueue(filter: 'PENDING' | 'ALL' = 'PENDING') {
+  const rows = await db.consultancyOrg.findMany({
+    where: filter === 'PENDING' ? { verificationStatus: 'PENDING' } : {},
     orderBy: { createdAt: 'asc' },
-    include: {
-      kycDocuments: { orderBy: { createdAt: 'desc' } },
-      memberships: { where: { orgRole: 'OWNER' }, include: { user: { select: { fullName: true, email: true, phone: true } } } },
+    select: {
+      id: true, name: true, city: true, state: true, verificationStatus: true, createdAt: true,
+      owner: { select: { fullName: true, email: true } },
       _count: { select: { kycDocuments: true } },
     },
   })
+  return rows.map(({ _count, ...org }) => ({ ...org, kycCount: _count.kycDocuments }))
 }
 
 /** Full org view for the review screen — decrypted identifiers, admin-only (PRD §8). */
@@ -31,6 +32,7 @@ export async function orgForReview(orgId: string) {
   const org = await db.consultancyOrg.findUnique({
     where: { id: orgId },
     include: {
+      owner: { select: { fullName: true, email: true, phone: true } },
       kycDocuments: { orderBy: { createdAt: 'desc' }, include: { uploadedBy: { select: { fullName: true } } } },
       memberships: { include: { user: { select: { id: true, fullName: true, email: true, phone: true, createdAt: true } } } },
       _count: { select: { jobs: true } },

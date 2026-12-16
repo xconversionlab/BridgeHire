@@ -212,11 +212,12 @@ async function main() {
   check('admin verification queue loads', queue.status === 200 && Array.isArray(queue.data?.data))
   const pendingOrg = (queue.data?.data ?? []).find((o: { verificationStatus: string }) => o.verificationStatus === 'PENDING')
   check('has a pending org to verify', !!pendingOrg)
+  check('verification queue supplies owner and document count', !!pendingOrg?.owner?.fullName && typeof pendingOrg?.kycCount === 'number')
 
   if (pendingOrg) {
     const review = await adminS.get(`/api/admin/orgs/${pendingOrg.id}`)
     const gst = review.data?.data?.gstNumber ?? ''
-    check('admin can view decrypted org for review', review.status === 200 && /^[0-9]{2}[A-Z0-9]{13}$/.test(gst), `gst=${JSON.stringify(gst).slice(0, 40)}`)
+    check('admin can view decrypted org for review', review.status === 200 && !!review.data?.data?.owner?.fullName && /^[0-9]{2}[A-Z0-9]{13}$/.test(gst), `gst=${JSON.stringify(gst).slice(0, 40)}`)
 
     const verify = await adminS.post(`/api/admin/orgs/${pendingOrg.id}/verify`, { decision: 'VERIFIED', notes: 'Smoke test verification.' })
     check('admin can verify a consultancy', verify.status === 200, `status ${verify.status}`)

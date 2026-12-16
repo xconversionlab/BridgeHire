@@ -3,7 +3,7 @@
 Base: `product/trusted-marketplace` at `f9ac59f11f3bea93abd6e795c328e6d9f7e35ff0`.
 Audit branch: `audit/deploy-readiness-20261217`. No main merge or force-push.
 
-**Not a production sign-off.** Local verification uses a disposable PostgreSQL 16.16 database at 127.0.0.1:55432 and local disk storage only. Production build/runtime configuration used fresh local session and encryption keys, `EMAIL_DRIVER=resend`, `ALLOW_DEV_OTP=false`, and a deliberately non-live Resend credential for environment validation only. No delivery was claimed. Earlier production-shaped smoke actions could attempt outbound notification emails using seeded addresses; the browser execution safety review stopped further work. The seed now explicitly disables email notifications for every seeded user while preserving in-app events. Live-account behavior is unchanged. No production/shared database was accessed.
+**Not a production sign-off.** Local verification uses a disposable PostgreSQL 16.16 database at 127.0.0.1:55432 and local disk storage only. Production build/runtime configuration used fresh local session and encryption keys, `EMAIL_DRIVER=resend`, `ALLOW_DEV_OTP=false`, and a deliberately non-live Resend credential for environment validation only. No delivery was claimed. Earlier production-shaped smoke actions could attempt outbound notification emails using seeded addresses; the browser execution safety review stopped further work. The seed now explicitly disables email notifications for every seeded user while preserving in-app events. A local database query confirmed 14 seed users and zero unsafe preferences before the successful smoke rerun. Live-account behavior is unchanged. No production/shared database was accessed.
 
 ## Executed checks
 
@@ -16,7 +16,7 @@ Audit branch: `audit/deploy-readiness-20261217`. No main merge or force-push.
 | `npm run build` | 0 | Next.js 15.5.20 production build |
 | `npx prisma migrate deploy` | 0 | all three migrations applied to empty local DB: init, `20260929190000_email_otp`, `20261217000000_trust_layer` |
 | `npm run db:seed` | 0 | local only; 3 consultancies, 8 seekers, 10 jobs, 29 applications, admin |
-| `npm run smoke` | 0 | 67 assertions, 0 failed against final `next start` build: role login, health, admin verification, job posting/duplicate blocking, saved-job isolation, application, shortlist, interview, offer, joined, dual placement confirmation, GST back to pending, tenant and admin authorization, production universal OTP rejection; conversion hidden below 10 applications |
+| `npm run smoke` | 0 | 68 assertions, 0 failed against final `next start` build: role login, health, admin verification, job posting/duplicate blocking, saved-job isolation, application, shortlist, interview, offer, joined, dual placement confirmation, GST back to pending, tenant and admin authorization, production universal OTP rejection; conversion hidden below 10 applications, and verification queue/review owner payload |
 
 ### Earlier attempts and remediation
 
@@ -27,7 +27,7 @@ Audit branch: `audit/deploy-readiness-20261217`. No main merge or force-push.
 
 ## Browser coverage
 
-A real headless Chromium/Playwright browser was launched. At 1280px, registration page rendered and the seeded admin signed in through the email/password UI. The run was blocked by execution safety review before further results were available (risk of incidental outbound email to seeded recipient addresses). No completed desktop journey or 390px pass is claimed. The initial Chromium wrapper launch also failed (`/usr/lib/chromium/chromium: not found`, process exit 127); an isolated Chromium binary launched successfully afterward.
+A real headless Chromium/Playwright browser was launched. The initial Chromium wrapper launch failed (`/usr/lib/chromium/chromium: not found`, process exit 127); an isolated Chromium binary launched successfully afterward. The first browser run was blocked by execution safety review (risk of incidental outbound email to seeded recipient addresses). After disabling seed email notifications, a browser pass at both 1280px and 390px displayed registration and logged the seeded admin in, then failed at `/admin/verifications`: `locator.click` timeout waiting for NorthStar Careers (exit 1); diagnosis showed `TypeError: Cannot read properties of undefined (reading fullName)`. Fixed the missing owner and document-count fields and ignored ALL filter in the queue/review API; final production build and 68-assertion HTTP smoke passed. Final desktop (1280px) browser rerun passed registration page rendering (no OTP), admin password login and approval, consultancy password login and posting, seeker password login, save/apply, all stages using the candidate drawer, interview, Joined, candidate confirmation and GST re-verification. No uncaught page exceptions. This is not an OTP-registration pass. The 390px full journey is not yet recorded as passed.
 
 ## Not verified / external blockers
 
