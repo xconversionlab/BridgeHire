@@ -1,4 +1,4 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "D=$(node -e 'let u=new URL(process.env.DATABASE_URL);if(u.pathname!==\"/bridgehire_live\"||process.env.VERCEL_ENV!==\"preview\")throw 0;u.hostname=u.hostname.replace(\"-pooler.\",\".\");console.log(u.href)')&&DATABASE_URL=\"$D\" npm run db:migrate&&npm run build"
+  "buildCommand": "npm run db:generate && npm run build"
 }
