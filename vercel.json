@@ -1,4 +1,4 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "node -e 'const u=new URL(process.env.DATABASE_URL); if(u.pathname!==\"/bridgehire_live\" || process.env.VERCEL_ENV!==\"preview\") throw new Error(\"Refusing migration: expected fresh BridgeHire database in preview\"); u.hostname=u.hostname.replace(\"-pooler.\",\".\"); const r=require(\"node:child_process\").spawnSync(\"npm\",[\"run\",\"db:migrate\"],{stdio:\"inherit\",env:{...process.env,DATABASE_URL:u.href}}); process.exit(r.status===0?0:1)' && npm run build"
+  "buildCommand": "D=$(node -e 'let u=new URL(process.env.DATABASE_URL);if(u.pathname!==\"/bridgehire_live\"||process.env.VERCEL_ENV!==\"preview\")throw 0;u.hostname=u.hostname.replace(\"-pooler.\",\".\");console.log(u.href)')&&DATABASE_URL=\"$D\" npm run db:migrate&&npm run build"
 }
