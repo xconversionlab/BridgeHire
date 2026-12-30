@@ -15,7 +15,7 @@ async function main() {
   const email = z.string().trim().toLowerCase().email().parse(process.env.BRIDGEHIRE_ADMIN_EMAIL)
   const fullName = z.string().trim().min(2).max(100).parse(process.env.BRIDGEHIRE_ADMIN_NAME)
   await db.$transaction(async (tx) => {
-    const rows = await tx.$queryRaw<Array<{ database: string }>>`SELECT current_database() AS database`
+    const rows = await tx.$queryRaw<Array<{ database: string }>>`SELECT current_database()::text AS database`
     if (rows[0]?.database !== 'bridgehire_live') {
       throw new Error('Refusing to bootstrap outside bridgehire_live.')
     }

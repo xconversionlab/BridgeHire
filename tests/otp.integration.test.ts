@@ -13,7 +13,7 @@ const enabled = process.env.BRIDGEHIRE_INTEGRATION_DB === 'bridgehire_ci'
 describe.skipIf(!enabled)('PostgreSQL OTP safeguards', () => {
   const address = () => `ci-${randomUUID()}@example.invalid`
   beforeAll(async () => {
-    const rows = await db.$queryRaw<Array<{ database: string }>>`SELECT current_database() AS database`
+    const rows = await db.$queryRaw<Array<{ database: string }>>`SELECT current_database()::text AS database`
     if (rows[0]?.database !== 'bridgehire_ci') throw new Error('Wrong integration database')
   })
   afterAll(async () => { await db.$disconnect() })
