@@ -1,0 +1,36 @@
+name: Release checks
+on:
+  push:
+    branches: ['release/**']
+  pull_request:
+    branches: ['release/**']
+permissions:
+  contents: read
+concurrency:
+  group: release-checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://test:test@127.0.0.1:5432/test
+      APP_URL: http://localhost:3000
+      SESSION_SECRET: test-only-not-a-production-secret
+      APP_ENCRYPTION_KEY: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+      EMAIL_DRIVER: console
+      STORAGE_DRIVER: local
+      ALLOW_DEV_OTP: 'false'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597365d9f7e35
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run db:generate
+      - run: npm test
+      - run: npm run typecheck
