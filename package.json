@@ -2,7 +2,7 @@
   "name": "bridgehire",
   "version": "1.0.0",
   "private": true,
-  "description": "BridgeHire \u2014 Verified Consultancies. Transparent Journeys. Placements That Stick.",
+  "description": "BridgeHire — Verified Consultancies. Transparent Journeys. Placements That Stick.",
   "engines": {
     "node": ">=20.9"
   },
@@ -15,7 +15,8 @@
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
     "db:seed": "node --import tsx prisma/seed.ts",
-    "smoke": "bash scripts/run-smoke.sh"
+    "smoke": "bash scripts/run-smoke.sh",
+    "db:bootstrap-admin": "node --import tsx scripts/bootstrap-admin.ts"
   },
   "prisma": {
     "seed": "node --import tsx prisma/seed.ts"

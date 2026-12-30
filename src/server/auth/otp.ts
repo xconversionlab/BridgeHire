@@ -19,42 +19,51 @@ export async function requestOtp(email: string, ip?: string): Promise<{ devCode?
   const now = new Date()
   const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000)
 
-  const recent = await db.otpCode.count({
-    where: { email, createdAt: { gte: oneHourAgo } },
-  })
-  if (recent >= MAX_PER_HOUR) {
-    throw ApiError.rateLimited('Too many codes requested for this email. Please try again in an hour.')
-  }
-
-  const latest = await db.otpCode.findFirst({
-    where: { email, consumedAt: null },
-    orderBy: { createdAt: 'desc' },
-    select: { createdAt: true },
-  })
-  if (latest && now.getTime() - latest.createdAt.getTime() < RESEND_COOLDOWN_MS) {
-    throw ApiError.rateLimited('Please wait a minute before requesting another code.')
-  }
-
   const code = generateOtp()
 
-  await db.otpCode.updateMany({
-    where: { email, consumedAt: null },
-    data: { consumedAt: now },
-  })
-
-  const record = await db.otpCode.create({
-    data: {
-      email,
-      codeHash: hashToken(code),
-      expiresAt: new Date(now.getTime() + OTP_TTL_MS),
-      ip,
-    },
+  // PostgreSQL transaction locks serialize requests for the same email/IP
+  // across serverless instances. Keep the email send outside the transaction.
+  const record = await db.$transaction(async (tx) => {
+    if (ip && ip !== 'unknown') {
+      await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${'bridgehire:otp:ip:' + ip}, 0))`
+      const ipRecent = await tx.otpCode.count({
+        where: { ip, createdAt: { gte: oneHourAgo } },
+      })
+      if (ipRecent >= 10) throw ApiError.rateLimited('Too many verification requests. Try again later.')
+    }
+    await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${'bridgehire:otp:email:' + email}, 0))`
+    const recent = await tx.otpCode.count({
+      where: { email, createdAt: { gte: oneHourAgo } },
+    })
+    if (recent >= MAX_PER_HOUR) {
+      throw ApiError.rateLimited('Too many codes requested for this email. Please try again in an hour.')
+    }
+    const latest = await tx.otpCode.findFirst({
+      where: { email, consumedAt: null },
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true },
+    })
+    if (latest && now.getTime() - latest.createdAt.getTime() < RESEND_COOLDOWN_MS) {
+      throw ApiError.rateLimited('Please wait a minute before requesting another code.')
+    }
+    await tx.otpCode.updateMany({
+      where: { email, consumedAt: null },
+      data: { consumedAt: now },
+    })
+    return tx.otpCode.create({
+      data: {
+        email,
+        codeHash: hashToken(code),
+        expiresAt: new Date(now.getTime() + OTP_TTL_MS),
+        ip,
+      },
+    })
   })
 
   try {
     await sendOtpEmail(email, code)
   } catch (error) {
-    await db.otpCode.delete({ where: { id: record.id } }).catch(() => undefined)
+    await db.otpCode.updateMany({ where: { id: record.id, consumedAt: null }, data: { consumedAt: new Date() } }).catch(() => undefined)
     throw new ApiError('INTERNAL', 'We could not send the verification email. Please try again.')
   }
 
@@ -81,7 +90,7 @@ export async function verifyOtp(email: string, code: string): Promise<{ id: stri
 
   if (!safeEqual(record.codeHash, hashToken(code))) {
     const updated = await db.otpCode.updateMany({
-      where: { id: record.id, consumedAt: null },
+      where: { id: record.id, consumedAt: null, attempts: { lt: MAX_ATTEMPTS }, expiresAt: { gt: new Date() } },
       data: { attempts: { increment: 1 } },
     })
     if (updated.count === 0) {
@@ -96,7 +105,7 @@ export async function verifyOtp(email: string, code: string): Promise<{ id: stri
 export async function consumeOtp(id: string | null): Promise<void> {
   if (!id) return
   const consumed = await db.otpCode.updateMany({
-    where: { id, consumedAt: null },
+    where: { id, consumedAt: null, attempts: { lt: MAX_ATTEMPTS }, expiresAt: { gt: new Date() } },
     data: { consumedAt: new Date() },
   })
   if (consumed.count !== 1) {
