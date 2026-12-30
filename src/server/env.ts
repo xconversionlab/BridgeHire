@@ -69,3 +69,28 @@ if (isProd) {
     throw new Error('Production email requires EMAIL_DRIVER=resend and RESEND_API_KEY')
   }
 }
+
+// Vercel's filesystem is ephemeral. A public production release must never
+// accept resumes or KYC documents without durable, authenticated storage.
+// Keep local production-shaped smoke tests and protected previews usable.
+if (process.env.VERCEL_ENV === 'production') {
+  if (!isProd) throw new Error('Vercel production requires NODE_ENV=production')
+  if (env.STORAGE_DRIVER !== 's3') {
+    throw new Error('Vercel production requires STORAGE_DRIVER=s3')
+  }
+  if (![env.S3_BUCKET, env.S3_REGION, env.S3_ACCESS_KEY_ID, env.S3_SECRET_ACCESS_KEY]
+      .every((value) => typeof value === 'string' && value.trim().length > 0)) {
+    throw new Error('Vercel production requires S3 bucket, region and credentials')
+  }
+  if (env.S3_ENDPOINT) {
+    let endpoint: URL
+    try {
+      endpoint = new URL(env.S3_ENDPOINT)
+    } catch {
+      throw new Error('S3_ENDPOINT must be a valid HTTPS URL')
+    }
+    if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password) {
+      throw new Error('S3_ENDPOINT must be an HTTPS URL without embedded credentials')
+    }
+  }
+}
