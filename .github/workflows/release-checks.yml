@@ -13,9 +13,24 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: bridgehire_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test -d bridgehire_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
+      BRIDGEHIRE_INTEGRATION_DB: bridgehire_ci
       NODE_ENV: test
-      DATABASE_URL: postgresql://test:test@127.0.0.1:5432/test
+      DATABASE_URL: postgresql://test:test@127.0.0.1:5432/bridgehire_ci
       APP_URL: http://localhost:3000
       SESSION_SECRET: test-only-not-a-production-secret
       APP_ENCRYPTION_KEY: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
@@ -32,5 +47,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run db:generate
+      - run: npm run db:migrate
       - run: npm test
       - run: npm run typecheck
